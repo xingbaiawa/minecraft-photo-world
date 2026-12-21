@@ -15,6 +15,7 @@ from inspect_world import verify
 from preview import render, COLORS
 from materials import FLOWERS, mixer, preset
 from vegetation import plant
+from site_scale import group_sizes, size_check
 
 def require(ok, msg):
     if not ok:
@@ -38,10 +39,13 @@ def material(key, palette):
             f"Unknown {name}. Check Bedrock name and explicitly declare in palette.")
     return name,tuple(sorted(states.items()))
 
-def compile_plan(plan, vegetation_report=None):
+def compile_plan(plan, vegetation_report=None, group_report=None):
     blocks = {}
     planting = []
     palette = plan.get("palette",{})
+    targets = plan.get("group_targets", {}) if group_report is not None else {}
+    owners = {}
+    tracked = set()
     def expand(p,offset=(0,0,0)):
         kind = p.get("type","box")
         def point(key):
@@ -77,6 +81,11 @@ def compile_plan(plan, vegetation_report=None):
                 blocks.pop(pos,None)
             else:
                 blocks[pos]=b
+            if targets:
+                if label in targets and b[0]!="air":
+                    owners[pos]=label
+                else:
+                    owners.pop(pos,None)
             require(len(blocks)<=8000000,"Over 8 million blocks. Reduce scale.")
         if "pos" in p:
             put(point("pos"))
@@ -137,6 +146,8 @@ def compile_plan(plan, vegetation_report=None):
                     if p.get("cut",False):
                         for level in range(y+1,y+4):
                             blocks.pop((x,level,z),None)
+                            if targets:
+                                owners.pop((x,level,z),None)
         elif kind=="arch":
             axis=p.get("axis","x")
             require(axis in ("x","z"),"Invalid arch width axis")
@@ -171,7 +182,14 @@ def compile_plan(plan, vegetation_report=None):
         else:
             raise ValueError(f"Unknown geometry {kind}")
     for part in plan.get("parts",[])+plan.get("blocks",[]):
+        label=part.get("label") if part.get("type")=="group" else None
+        if targets and label in targets:
+            require(label not in tracked,f"Duplicate site group {label}")
+            tracked.add(label)
         expand(part)
+    if targets:
+        group_report.update(group_sizes(owners,targets))
+        owners.clear()
     if planting:
         stops=list(plan.get("checkpoints",[]))
         if "spawn" in plan:
@@ -213,12 +231,25 @@ def walk(blocks,plan):
     require(not goals,f"Unreachable room checkpoints {goals}")
     return spawn
 
-def build(source,folder,force=False):
+def build(source,folder,force=False,check_size=False):
     plan=json.loads(Path(source).read_text(encoding="utf-8-sig"))
     planting=[]
-    blocks=compile_plan(plan,planting)
-    spawn=walk(blocks,plan)
+    groups={}
+    blocks=compile_plan(plan,planting,groups)
     bounds=[tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min,max)]
+    size=None
+    if "site_target" in plan:
+        size=size_check(bounds,plan["site_target"])
+    checks=[("site",size)] if size else []
+    checks.extend(groups.items())
+    errors=[f"{key} occupied XZ {r['actual']}, target {r['target']}" for key,r in checks if not r["passed"]]
+    require(not errors,"Review layout, missing zones or stray blocks. "+" / ".join(errors))
+    if check_size:
+        print("Bounds:",bounds,"XYZ:",[b-a+1 for a,b in zip(*bounds)],"blocks:",len(blocks))
+        for key,result in checks:
+            print(key,result)
+        return
+    spawn=walk(blocks,plan)
     name=re.sub(r'[\x00-\x1f<>:"/\\|?*@~]',"_",plan["name"]).strip(" .")[:54]
     require(name,"Missing name")
     title=name+"@"+"~".join("["+ ",".join(map(str,p))+"]" for p in bounds)
@@ -235,6 +266,10 @@ def build(source,folder,force=False):
                 unlisted_blocks=sorted({b[0] for b in blocks.values()}-COLORS.keys()))
     if planting:
         report["vegetation"]=planting
+    if size:
+        report["site_size"]=size
+    if groups:
+        report["group_sizes"]=groups
     with tempfile.TemporaryDirectory(dir=folder) as d:
         temp=Path(d)/out.name
         write(temp,title,spawn,blocks)
@@ -252,7 +287,10 @@ def build(source,folder,force=False):
 if __name__=="__main__":
     ap=argparse.ArgumentParser()
     ap.add_argument("plan")
-    ap.add_argument("folder")
+    ap.add_argument("folder",nargs="?")
+    ap.add_argument("--check-size",action="store_true",help="Compile and check bounds without exporting")
     ap.add_argument("--force",action="store_true")
     args=ap.parse_args()
-    build(args.plan,args.folder,args.force)
+    if args.check_size == bool(args.folder):
+        ap.error("Supply either an output folder or --check-size")
+    build(args.plan,args.folder,args.force,args.check_size)

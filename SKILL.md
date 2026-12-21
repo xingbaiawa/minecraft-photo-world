@@ -24,7 +24,8 @@ metadata:
 
 1. 从能看清边界的同平面重复单元数间隔，核对半砖厚度、开间和方块纹理周期。在 survey.json 中补充 planes 与 runs。用 reference 区分实际标尺，留出独立的 check 段复核。检查 verification，整边计数只提供输入尺度。缺少可靠标尺时记录比例假设，避免把假设当成实测。
 2. 统一 XYZ 坐标，Y 向上。默认入口朝 -Z，正立面图向右为 +X。用墙角、檐口和重复开间核对朝向与镜像。斜拍图有两组水平平行线和已知地标时，按[相机反推](references/sightlines.md)求机位并用独立点核对。按[透视测量](references/calibration.md)校正像素距离，按[多视角融合](references/multiview.md)合并同名地标。保留独立地标检查误差。世界方向确定后复核暂缺的方块状态。
-3. 在总平面上标主轮廓、地坪、空地和通道，再按高度变化、结构接缝与用途划分区域。每区记录边界、基准 Y、跨区接口和材质别名。错层、台阶和挡土墙按[相机测高](references/calibration.md)核对。相邻区域共享墙角、楼板标高和入口坐标。
+3. 分区前先定总占地。总平面、多栋建筑、大型场景或调整旧方案范围时，按[总范围估算](references/site-scale.md)在 survey.json 中补 site，重新运行 survey.py。优先使用指定尺寸和实测格距。缺少标尺时，按建筑实际用途选足尺地标，用房间开间、道路净宽和通行要求复核下限。核对 site.size、zones 与 review，记录比例依据和假设。全场共用一个水平比例，层高单独估算。
+4. 在总平面上标主轮廓、地坪、空地和通道，再按高度变化、结构接缝与用途划分区域。每区记录边界、基准 Y、跨区接口和材质别名。错层、台阶和挡土墙按[相机测高](references/calibration.md)核对。相邻区域共享墙角、楼板标高和入口坐标。
 
 ## 逐区建模和导出
 
@@ -32,8 +33,9 @@ metadata:
 
 1. 按[方案规范](references/plan-format.md)编写模板。先用简化体块检查轮廓与比例。每区用带唯一 label 的 group，重复开间用 repeat。先搭结构与留空，再做门窗、屋脊、梁柱和细部。用 $别名 引用材质表，按[绑定流程](references/block-survey.md)输出数值方案。合并后检查断缝、重叠、悬空、台阶与连廊。仅还原建筑时，默认省略不可见的权限、边界控制、辅助方块及命令逻辑。保留可见围墙、地形高差和必要支撑。
 2. 按可见内部和建筑用途安排入口、楼板、楼梯井、房间、照明与家具。推断内容单独记录。楼板避开窗洞，通道净高至少两格。每层和主要房间设置检查点与切片，选择脚下有支撑的出生点。
-3. 按[支撑核查](references/sightlines.md)运行 support.py。机位已知时，在简模和精模阶段用 review.py 对照轮廓、开口和相邻结构。缺少可靠机位时按可见立面和剖面复核。确认纠偏结果后同步模板。构建到新目录。文件名和世界名中的 @[x,y,z]~[x,y,z] 为实际非空气方块的闭区间。
+3. 先用 --check-size 核对实际总占地与重点分区尺寸，再按[支撑核查](references/sightlines.md)运行 support.py。机位已知时，在简模和精模阶段用 review.py 对照轮廓、开口和相邻结构。缺少可靠机位时按可见立面和剖面复核。确认纠偏结果后同步模板。构建到新目录。文件名和世界名中的 @[x,y,z]~[x,y,z] 为实际非空气方块的闭区间。
 
+       python3 -I -S -B scripts/build.py plan.json --check-size
        python3 -I -S -B scripts/build.py plan.json output
        python3 -I -S -B scripts/inspect_world.py "<生成的完整文件名.mcworld>"
 

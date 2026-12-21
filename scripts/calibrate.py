@@ -44,7 +44,14 @@ def calibrate(plan,anchors):
                 mapped[k]=point([a+b for a,b in zip(part[k],offset)])
         yield mapped
     for k in ("parts","blocks"):
-        out[k]=[p for part in plan.get(k,[]) for p in expand(part)]
+        out[k]=[]
+        for part in plan.get(k,[]):
+            label=part.get("label")
+            if part.get("type")=="group" and label in plan.get("group_targets",{}):
+                # expand() has already applied offsets and repeat steps.
+                out[k].append(dict(type="group",label=label,parts=list(expand(part))))
+            else:
+                out[k].extend(expand(part))
     if "spawn" in plan:
         out["spawn"]=point(plan["spawn"])
     out["checkpoints"]=[point(p) for p in plan.get("checkpoints",[])]

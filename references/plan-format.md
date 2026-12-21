@@ -4,6 +4,8 @@
 
 文件为 UTF-8 JSON。所有位置均为绝对整数 [x,y,z]，Y 向上，主世界 -64 至 319。脚本按最终非空气方块算边界，包括突出屋檐与台阶。无需加入无关地面。输出为创造模式、无预建周边地形的独立世界。
 
+[总范围估算](site-scale.md)可在绑定时把模板里的 zone、site_point 转成整数坐标。site_target 为全场 [X 宽度,Z 进深]，group_targets 按顶层 group 的唯一 label 给出重点分区的同类尺寸。使用 build.py plan.json --check-size 可只编译并核对占地，不写存档。已有方案省略这些字段时仍可构建。
+
 - name 为不带后缀和坐标的名称。views 使用图像编号，inference_notes 记录结构假设。两项可省略，构建报告仅统计条目数。spawn 是脚部坐标，脚下有方块，脚和头为空。checkpoints 为同样的坐标数组。cuts 为水平剖切的 Y 数组，建议地板以上 1 至 2 格。
 - palette 将别名映射为基岩版短名或含 name 和 states 的对象。例 {"wood":"spruce_planks","stair":{"name":"oak_stairs","states":{"weirdo_direction":0,"upside_down_bit":false}}}。状态布尔值写 true 或 false。直接使用 scripts/preview.py 的 COLORS 中的短名，或在 palette 明确声明其他方块。colors 可按实际短名指定六位 RGB 字符串，无井号。粉色代表未知预览色。报告的 unlisted_blocks 需人工核查版本与状态，颜色表不验证游戏 ID。优先使用 glass、white_concrete、stone_bricks、oak_planks、sea_lantern 等简单材料。
 - parts 数组从前往后覆盖，然后应用 blocks 数组。普通图元用 block 引用别名或方块名。air 擦除。pos 为单点。默认 box 使用 from、to（包含两端），hollow 为 true 时只画外壳，内部已有方块不会被擦除。单格厚度的盒子是实心平面。line 沿端点插值。

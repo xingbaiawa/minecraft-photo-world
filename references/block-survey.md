@@ -73,6 +73,8 @@
 
 ## 绑定和修订
 
+整片建筑或旧方案改尺时，先按[总范围估算](site-scale.md)填写 site。引用实测格数时让 site.references 中的 grid 对应同一物理边的 face 与 axis。复查 site.review，再按投影后的地块尺寸编写模板。
+
 先读报告再编写模板。以下命令用新的文件名运行，按需要省略 --planes。若原有地标按[多视角融合](multiview.md)单独测量，可直接使用原有 planes.json。
 
     python3 -I -S -B scripts/survey.py survey.json measured.json --planes planes.json

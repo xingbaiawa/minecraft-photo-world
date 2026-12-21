@@ -16,6 +16,7 @@ from inspect_world import logical
 from bedrock import records
 from io import BytesIO
 from survey import survey,bind,candidate,for_fusion
+from site_scale import layout, size_check
 
 def test_fusion():
     face=dict(id="a",origin=[-10,70,4],axes=["+x","-y"],span=[20,12],
@@ -162,6 +163,102 @@ def test_survey():
         changed=dict(data,planes=[dict(view,runs=[{**horizontal,**delta}])])
         check(survey(changed)["scales"]["face"]["x"]["runs"][0]["reason"]==reason,"Bad grid")
     rejected(survey,dict(data,planes=[dict(view,runs=[dict(horizontal,count=0)])]))
+    grid=dict(kind="grid",reference="wall",span=80,face="face",axis="x")
+    design=dict(kind="design",reference="canopy",span=40,blocks=18,note="Estimated")
+    floor=dict(kind="minimum",reference="aisle",span=8,blocks=4,note="Two lanes")
+    site=dict(extent=[[10,5],[210,105]],references=[design,grid,floor])
+    measured=survey(dict(data,site=site))["site"]
+    check(measured["size"]==[50,25] and measured["basis"]=="grid"
+          and measured["review"]==["aisle","canopy"],"A guess overrode the measured grid")
+    rejected(survey,dict(pair,site=site))
+    rejected(survey,dict(data,site=dict(site,references=[dict(grid,axis="y")])))
+    specified=dict(kind="target",reference="width",span=200,blocks=80)
+    top=survey(dict(data,site=dict(site,references=[design,grid,specified])))["site"]
+    check(top["basis"]=="target" and top["size"]==[80,40],"Explicit scale lost")
+
+
+def test_site_scale():
+    def reject(fn,*args):
+        try:
+            fn(*args)
+        except ValueError:
+            return
+        raise AssertionError("Invalid site accepted")
+
+    base=dict(kind="design",reference="hall",span=8,blocks=12,note="Three bays")
+    side=dict(base,span=4,blocks=6)
+    extra=dict(base,reference="path",span=2,blocks=5,check=True)
+    site=dict(bounds=[[-7,15,2],[12,28,11]],references=[side,base,base,extra],
+              zones=dict(left=[[-7,2],[0,12]],right=[[0,2],[13,12]]),
+              points=dict(entry=[-6.5,2.5],end=[12.5,11.5]),check_groups={"wing":"left"})
+    result=layout(site,{})
+    left,right=result["zones"].values()
+    check(result["previous_size"]==[20,10] and result["size"]==[30,15]
+          and result["area_ratio"]==2.25 and result["review"]==["path"]
+          and result["status"]=="ready" and sum(r["fitted"] for r in result["references"])==1,
+          "Site scale, deduplication or holdout error")
+    check(left["to"][0]+1==right["from"][0] and left["size"]==[11,15]
+          and result["points"]=={"entry":[-7,2],"end":[22,16]},"Incorrect edge quantization")
+    flip=layout(dict(site,axes=["-z","+x"],origin=[0,0]),{})
+    check(flip["size"]==[15,30] and flip["points"]["entry"]==[0,29]
+          and flip["zones"]["right"]["to"][1]+1==flip["zones"]["left"]["from"][1],
+          "Inverted axis or missing cell")
+    bigger=layout(dict(site,references=[base,dict(extra,kind="minimum",check=False)]),{})
+    check(bigger["size"]==[50,25] and bigger["status"]=="ready" and bigger["raised_to_minimum"],
+          "Under-sized circulation")
+    again=layout(dict(bounds=[[-7,0,2],[22,5,16]],references=[dict(base,span=12)]),{})
+    check(again["size"]==[30,15] and again["scale"]==1,"Compounding an earlier revision")
+    clash=layout(dict(site,references=[base,dict(extra,check=False)]),{})
+    check(clash["status"]=="conflict","Conflicting design scales not caught")
+    reject(bind,{},dict(site=clash))
+    for changed in [dict(axes=["+x","-x"]),dict(extent=[[0,0],[1,1]]),
+                    dict(references=[extra]),dict(references=[dict(base,span=0)]),
+                    dict(points={"bad":[13,12]}),dict(zones={"bad":[[-8,2],[-1,5]]}),
+                    dict(zones={"left":[[0,2],[.01,5]]}),dict(check_groups={"wing":"none"})]:
+        reject(layout,dict(site,**changed),{})
+
+    def floor(zone):
+        return {"from":{"zone":zone,"y":63},"to":{"zone":zone,"y":63},"block":"stone"}
+    template=dict(name="Site",parts=[dict(type="group",label="wing",parts=[floor("left")]),floor("right")],
+                  spawn=dict(site_point="entry",y=64),checkpoints=[dict(site_point="end",y=64)])
+    plan=bind(template,dict(site=result))
+    groups={}
+    blocks=compile_plan(plan,group_report=groups)
+    check(plan["site_target"]==[30,15] and len(blocks)==450 and groups["wing"]["passed"]
+          and walk(blocks,plan)==(-7,64,2) and plan["inference_notes"]==["Three bays"]
+          and "site_target" not in template,"Zone binding or walkable surface gap")
+    adjusted=calibrate(plan,{"z":[[2,3],[16,17]]})
+    rechecked={}
+    shifted=compile_plan(adjusted,group_report=rechecked)
+    check(groups==rechecked and walk(shifted,adjusted)==(-7,64,3),"Site groups lost in calibration")
+    reject(bind,dict(template,site_target=[20,10]),dict(site=result))
+    reject(bind,template,{})
+    reject(bind,dict(template,spawn=dict(site_point="absent",y=64)),dict(site=result))
+    reject(compile_plan,dict(plan,parts=plan["parts"]*2),None,{})
+    reject(compile_plan,dict(plan,blocks=[dict(plan["parts"][0]["parts"][0],block="air")]),None,{})
+    check(not size_check([[-7,15,2],[12,28,11]],plan["site_target"])["passed"],"Old scale accepted")
+    with tempfile.TemporaryDirectory() as folder:
+        source=Path(folder)/"site.json"
+        def write(value):
+            source.write_text(json.dumps(value),encoding="utf8")
+        write(plan)
+        build(source,None,check_size=True)
+        check(len(list(Path(folder).iterdir()))==1,"Size check created output")
+        for block in ["air","oak_planks"]:
+            cut={"from":[0,63,2],"to":[3,63,16],"block":block}
+            write(dict(plan,blocks=[cut]))
+            reject(build,source,folder)
+        write(dict(plan,site_target=[20,10]))
+        reject(build,source,folder)
+        write(plan)
+        world=build(source,folder)
+        report=json.loads((Path(folder)/"Site.report.json").read_text(encoding="utf8"))
+        check(read(world)[0]==blocks and report["site_size"]["actual"]==[30,15]
+              and report["group_sizes"]["wing"]["actual"]==[11,15],"Site round trip")
+
+    stairs={"type":"staircase","axis":"x","from":[0,1,0],"to":[1,2,0],"block":"stone","cut":True}
+    above=dict(type="group",label="beam",parts=[{"pos":[0,2,0],"block":"stone"}])
+    reject(compile_plan,dict(parts=[above,stairs],group_targets={"beam":[1,1]}),None,{})
 
 def test_reconstruction():
     from copy import deepcopy
@@ -453,6 +550,7 @@ def test_tree_forms():
         check(read(build(source,folder))[0]==blocks,"Custom tree readback")
 
 def main():
+    test_site_scale()
     test_tree_forms()
     test_vegetation()
     test_reconstruction()

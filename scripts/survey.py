@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import COLORS, material
 from fuse import numeric, pixel, require
 from measure import plane
+from site_scale import layout
 
 CUES = {"shape", "joint", "texture", "pattern", "orientation", "attachment",
         "transparency", "flow", "color", "lighting"}
@@ -339,6 +340,8 @@ def survey(data):
     review = [k for k, v in surfaces.items() if v["status"] in ("uncertain","conflict")
               or any(d["dissent"] or d["conflicting_groups"] for d in (v, v["identity"]))]
     result = dict(surfaces=surfaces, review=review, scales=scales)
+    if "site" in data:
+        result["site"] = layout(data["site"], scales)
     if data.get("trees"):
         trees = {name: tree_form(item, groups) for name, item in data["trees"].items()}
         result.update(trees=trees, tree_review=[name for name, row in trees.items()
@@ -369,8 +372,46 @@ def bind(template, report):
     palette = plan.setdefault("palette", {})
     used = set()
     noted = set()
+    site = report.get("site")
+    if site:
+        require(site["status"] == "ready", "Resolve conflicting site references before binding")
+        require(plan.setdefault("site_target", site["size"]) == site["size"],
+                "Stale site_target. Rebuild from the source template.")
+        if site["group_targets"]:
+            require(plan.setdefault("group_targets", site["group_targets"]) == site["group_targets"],
+                    "Stale group_targets. Rebuild from the source template.")
+        if site["basis"] == "design":
+            for row in site["references"]:
+                if row["fitted"] or (row["kind"] == "minimum" and site["raised_to_minimum"]
+                                     and row["scale"] == site["scale"]):
+                    plan.setdefault("inference_notes", []).append(row["note"])
+    def marker(ref):
+        if not isinstance(ref, dict) or "site_point" not in ref:
+            return ref
+        name = ref["site_point"]
+        require(site and name in site["points"] and set(ref) == {"site_point", "y"}
+                and type(ref["y"]) is int, "Expected a known site_point and integer y")
+        x, z = site["points"][name]
+        return [x, ref["y"], z]
+
+    if "spawn" in plan:
+        plan["spawn"] = marker(plan["spawn"])
+    if "checkpoints" in plan:
+        plan["checkpoints"] = list(map(marker, plan["checkpoints"]))
+
     def visit(part):
         kind = part.get("type")
+        for key in ("pos", "center"):
+            if key in part:
+                part[key] = marker(part[key])
+        for key in ("from", "to"):
+            ref = part.get(key)
+            if isinstance(ref, dict) and "zone" in ref:
+                require(site and ref["zone"] in site["zones"], f"Unknown site zone {ref['zone']}")
+                require(set(ref) == {"zone", "y"} and type(ref["y"]) is int,
+                        "Zone corners need zone and integer y")
+                x, z = site["zones"][ref["zone"]][key]
+                part[key] = [x, ref["y"], z]
         if kind in ("tree", "grove", "custom_tree") and (report.get("trees") or "tree_id" in part):
             ident = part.get("tree_id")
             require(text(ident) and ident in report.get("trees", {}),
@@ -436,6 +477,10 @@ if __name__ == "__main__":
     report = survey(data)
     save(args.output, report)
     print(len(report["surfaces"]), "surfaces. Review:", ", ".join(report["review"]) or "none")
+    if "site" in report:
+        site = report["site"]
+        print("Site XZ:", site["size"], site["basis"], site["status"],
+              "Review:", ", ".join(site["review"]) or "none")
     if "trees" in report:
         print(len(report["trees"]), "tree forms. Review:", ", ".join(report["tree_review"]) or "none")
     for face, axes in report["scales"].items():
