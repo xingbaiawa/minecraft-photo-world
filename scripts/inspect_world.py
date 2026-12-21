@@ -1,64 +1,64 @@
-"""Check this writer's fresh archives, not arbitrary modified game saves."""
+"""校验存档范围、世界信息和日志记录。"""
+
+import argparse
 import re
+import sys
 import zipfile
 from pathlib import Path
 from struct import unpack_from
-import sys
-sys.path.insert(0,str(Path(__file__).resolve().parent))
-from bedrock import checksum, batches, manifest, string
 
-def check(ok,msg):
-    if not ok:
-        raise ValueError(msg)
+if __name__ == "__main__":
+	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-def logical(f):
-    partial=None
-    while True:
-        page=f.read(32768)
-        if not page:
-            break
-        i=0
-        while i+7<=len(page):
-            crc,n,t=unpack_from("<IHB",page,i)
-            i+=7
-            part=page[i:i+n]
-            i+=n
-            check(len(part)==n and checksum(bytes([t])+part)==crc,"Corrupt journal")
-            check(t in ((1,2) if partial is None else (3,4)),"Invalid fragment")
-            partial=(partial or b"")+part
-            if t in (1,4):
-                yield partial
-                partial=None
-        check(not any(page[i:]),"Bad padding")
-    check(partial is None,"Incomplete journal")
+from archive import ReadMCWorld, ReadRecords
+from bedrock import EncodeBatches, EncodeManifest, EncodeString
+from plan_io import Check
 
-def verify(path,blocks=None):
-    path=Path(path)
-    with zipfile.ZipFile(path) as f:
-        title=f.read("levelname.txt").decode()
-        m=re.fullmatch(r".+@\[(-?\d+),(-?\d+),(-?\d+)\]~\[(-?\d+),(-?\d+),(-?\d+)\]",title)
-        check(m and title==path.stem,"Filename and world range must match")
-        coords=tuple(map(int,m.groups()))
-        check(-64<=coords[1]<=coords[4]<=319 and all(coords[i]<=coords[i+3] for i in range(3)),"Invalid range")
-        dat=f.read("level.dat")
-        check(unpack_from("<II",dat)==(10,len(dat)-8) and string("LevelName")+string(title) in dat,"Bad level.dat")
-        check(f.read("db/CURRENT")==b"MANIFEST-000000\n" and f.read("db/MANIFEST-000000")==manifest(),"Invalid manifest")
-        if blocks:
-            expected=tuple(fn(p[i] for p in blocks) for fn in (min,max) for i in range(3))
-            check(coords==expected,"Wrong selection")
-            records=batches(blocks)
-        count=0
-        with f.open("db/000001.log") as stream:
-            for count,data in enumerate(logical(stream),1):
-                check(unpack_from("<QIB",data)==(count,1,1),"Bad batch")
-                if blocks:
-                    check(next(records,None)==data,"Serialized block mismatch")
-        check(count>0 and (not blocks or next(records,None) is None),"Missing records")
-        if blocks is not None and len(blocks)<=1000000:
-            from archive import read
-            decoded,_=read(path)
-            check(decoded==blocks,"Decoded block coordinates or states differ from plan")
-        return title,count
 
-if __name__=="__main__":
-    print(verify(sys.argv[1]))
+def VerifyWorld(path, blocks=None):
+	path = Path(path)
+	with zipfile.ZipFile(path) as f:
+		title = f.read("levelname.txt").decode()
+		m = re.fullmatch(r".+@\[(-?\d+),(-?\d+),(-?\d+)\]~\[(-?\d+),(-?\d+),(-?\d+)\]", title)
+		Check(m and title == path.stem, "文件名与世界名称及范围不一致")
+		coords = tuple(map(int, m.groups()))
+		Check(
+			-64 <= coords[1] <= coords[4] <= 319 and all(coords[i] <= coords[i + 3] for i in range(3)),
+			"选区范围无效",
+		)
+		dat = f.read("level.dat")
+		Check(
+			unpack_from("<II", dat) == (10, len(dat) - 8)
+			and EncodeString("LevelName") + EncodeString(title) in dat,
+			"level.dat 格式无效",
+		)
+		Check(
+			f.read("db/CURRENT") == b"MANIFEST-000000\n"
+			and f.read("db/MANIFEST-000000") == EncodeManifest(),
+			"存档清单无效",
+		)
+		if blocks:
+			expected = tuple(fn(p[i] for p in blocks) for fn in (min, max) for i in range(3))
+			Check(coords == expected, "选区与方块范围不符")
+			records = EncodeBatches(blocks)
+		count = 0
+		with f.open("db/000001.log") as stream:
+			for count, data in enumerate(ReadRecords(stream), 1):
+				Check(unpack_from("<QIB", data) == (count, 1, 1), "日志批次无效")
+				if blocks:
+					Check(next(records, None) == data, "写入的方块数据不一致")
+		Check(count > 0 and (not blocks or next(records, None) is None), "缺少日志记录")
+		if blocks is not None and len(blocks) <= 1000000:
+			decoded, _ = ReadMCWorld(path)
+			Check(decoded == blocks, "回读的方块坐标或状态与方案不符")
+		return title, count
+
+
+def main():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("world", type=Path)
+	print(VerifyWorld(parser.parse_args().world))
+
+
+if __name__ == "__main__":
+	main()

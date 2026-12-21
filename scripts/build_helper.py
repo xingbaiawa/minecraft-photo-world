@@ -1,0 +1,153 @@
+"""绘制基础图元，所有坐标已包含分组及阵列偏移。"""
+
+from itertools import product
+from math import isqrt, sqrt
+
+from plan_io import Check
+
+
+def BlockPos(v):
+	Check(len(v) == 3 and all(type(i) is int for i in v), f"坐标必须为三个整数，收到 {v}")
+	return tuple(v)
+
+
+def AddPos(a, b):
+	return tuple(i + j for i, j in zip(a, b))
+
+
+def drawRoundPart(p, kind, center, setBlock):
+	x, y, z = center
+	r, h = p["radius"], p["height"]
+	Check(type(r) is int and type(h) is int and 0 <= r <= 1024 and 1 <= h <= 384, "半径或高度超出范围")
+
+	def radiusAt(j):
+		t = j / max(h - 1, 1)
+		return round(r * (sqrt(1 - t * t) if kind == "dome" else 1 - t if kind == "cone" else 1))
+
+	for j in range(h):
+		radius = radiusAt(j)
+		inner = radiusAt(min(j + 1, h - 1)) if p.get("hollow") else 0
+		# 坡度较陡时补到下一圈，防止壳体断开。
+		for a in range(-radius, radius + 1):
+			edge = isqrt(radius * radius - a * a)
+			start = min(
+				isqrt(max(0, inner * inner - a * a)), isqrt(max(0, radius * radius - (abs(a) + 1) ** 2))
+			)
+			for c in range(start, edge + 1):
+				setBlock((x + a, y + j, z + c))
+				if c:
+					setBlock((x + a, y + j, z - c))
+
+
+def drawArch(p, xs, ys, zs, setBlock):
+	axis = p.get("axis", "x")
+	Check(axis in ("x", "z"), "拱门宽度方向只能是 x 或 z")
+	width = len(xs) if axis == "x" else len(zs)
+	rise = p.get("rise", width // 2)
+	Check(width >= 3 and type(rise) is int and 1 <= rise < len(ys), "拱门跨度或拱高无效")
+	for x, z in product(xs, zs):
+		i = x - xs.start if axis == "x" else z - zs.start
+		u = 2 * i / (width - 1) - 1
+		top = ys[-1] - rise + round(rise * sqrt(max(0, 1 - u * u)))
+		for y in range(ys.start, top + 1):
+			setBlock((x, y, z))
+
+
+def drawRoof(p, kind, xs, ys, zs, setBlock):
+	axis = p.get("ridge_axis", "x")
+	Check(axis in ("x", "z"), "屋脊方向只能是 x 或 z")
+
+	def edgeDist(x, z):
+		dx, dz = min(x - xs.start, xs[-1] - x), min(z - zs.start, zs[-1] - z)
+		return min(dx, dz) if kind == "hip_roof" else dz if axis == "x" else dx
+
+	span = edgeDist(xs[len(xs) // 2], zs[len(zs) // 2])
+	Check(span > 0, "屋面宽度不足")
+
+	def roofHeight(d):
+		return round(d * (len(ys) - 1) / span)
+
+	for x, z in product(xs, zs):
+		d = edgeDist(x, z)
+		bottom = 0
+		if d and not p.get("solid"):
+			bottom = min(roofHeight(d), roofHeight(d - 1) + (0 if p.get("backed") else 1))
+		for j in range(bottom, roofHeight(d) + 1):
+			setBlock((x, ys[j], z))
+
+
+def drawBox(p, lo, hi, xs, ys, zs, setBlock):
+	for pos in product(xs, ys, zs):
+		if not p.get("hollow") or any(v in (lo[i], hi[i]) for i, v in enumerate(pos)):
+			setBlock(pos)
+
+
+def drawLine(a, c, sizes, setBlock):
+	n = max(sizes) - 1
+	for j in range(n + 1):
+		setBlock(tuple(round(u + (v - u) * j / max(1, n)) for u, v in zip(a, c)))
+
+
+def drawStairs(task, p, a, c, sizes, lo, hi, ys, setBlock):
+	# 首末级取对角位置，横向跨度为梯宽。
+	axis = p.get("axis", "x")
+	Check(axis in ("x", "z") and a[1] < c[1], "楼梯应沿 x 或 z 轴从低到高布置")
+	along = 0 if axis == "x" else 2
+	across = 2 - along
+	Check(sizes[along] == sizes[1], "楼梯每前进一格应升高一格")
+	direction = 1 if c[along] > a[along] else -1
+	facing = along + int(direction < 0)
+	for j, y in enumerate(ys):
+		for k in range(lo[across], hi[across] + 1):
+			u = a[along] + direction * j
+			x, z = (u, k) if along == 0 else (k, u)
+			if "under" in p and (x, y - 1, z) not in task.blocks:
+				task.expandPart({"pos": [x, y - 1, z], "block": p["under"]})
+			setBlock((x, y, z))
+			placed = task.blocks.get((x, y, z))
+			Check(placed is not None, "踏步不能使用空气")
+			if placed[0].endswith("_stairs"):
+				states = dict(placed[1])
+				states.update(weirdo_direction=facing, upside_down_bit=False)
+				task.blocks[x, y, z] = (placed[0], tuple(sorted(states.items())))
+			if p.get("cut", False):
+				for level in range(y + 1, y + 4):
+					task.blocks.pop((x, level, z), None)
+					if task.targets:
+						task.owners.pop((x, level, z), None)
+
+
+def DrawPart(task, p, offset, setBlock):
+	kind = p.get("type", "box")
+
+	def partPos(key):
+		return AddPos(BlockPos(p[key]), offset)
+
+	if "pos" in p:
+		setBlock(partPos("pos"))
+		return
+	if kind in ("tower", "cylinder", "cone", "dome"):
+		drawRoundPart(p, kind, partPos("center"), setBlock)
+		return
+
+	a, c = partPos("from"), partPos("to")
+	lo = tuple(map(min, a, c))
+	hi = tuple(map(max, a, c))
+	sizes = [hi[i] - lo[i] + 1 for i in range(3)]
+	Check(-64 <= lo[1] <= hi[1] <= 319 and max(sizes) <= 100000, "图元范围无效")
+	if kind == "line":
+		drawLine(a, c, sizes, setBlock)
+		return
+
+	Check(sizes[0] * sizes[1] * sizes[2] <= 64000000, "单个区域过大，请分段生成")
+	xs, ys, zs = [range(i, j + 1) for i, j in zip(lo, hi)]
+	if kind == "staircase":
+		drawStairs(task, p, a, c, sizes, lo, hi, ys, setBlock)
+	elif kind == "arch":
+		drawArch(p, xs, ys, zs, setBlock)
+	elif kind in ("gable_roof", "hip_roof"):
+		drawRoof(p, kind, xs, ys, zs, setBlock)
+	elif kind == "box":
+		drawBox(p, lo, hi, xs, ys, zs, setBlock)
+	else:
+		raise ValueError(f"未知图元 {kind}")

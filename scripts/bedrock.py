@@ -1,156 +1,201 @@
-"""Single-use Bedrock Overworld writer. Only the Python standard library."""
+"""基岩版主世界存档写入。"""
+
 import json
-import struct
 import time
 import zipfile
 from collections import defaultdict
 from functools import lru_cache
 from struct import pack
 
-class Long(int):
-    pass
 
-def string(s):
-    b = s.encode("utf8")
-    return pack("<H", len(b)) + b
+class nbtLong(int):
+	pass
 
-def tag(v):
-    if isinstance(v, bool):
-        return 1, pack("<B", v)
-    if isinstance(v, Long):
-        return 4, pack("<q", v)
-    if isinstance(v, int):
-        return 3, pack("<i", v)
-    if isinstance(v, str):
-        return 8, string(v)
-    if isinstance(v, list):
-        return 9, pack("<Bi", 3, len(v)) + pack("<%di" % len(v), *v)
-    if isinstance(v, dict):
-        buf = bytearray()
-        for k, val in v.items():
-            kind, data = tag(val)
-            buf.extend(bytes([kind]) + string(k) + data)
-        return 10, bytes(buf) + b"\0"
-    raise TypeError(v)
 
-def nbt(data):
-    return b"\x0a\0\0" + tag(data)[1]
+def EncodeString(s):
+	b = s.encode("utf8")
+	return pack("<H", len(b)) + b
 
-def metadata(title, spawn):
-    flat = {"biome_id": 1, "block_layers": [{"block_name": "minecraft:air", "count": 1}],
-            "encoding_version": 6, "structure_options": None, "world_version": "version.post_1_18"}
-    data = nbt(dict(LevelName=title, StorageVersion=9, WorldVersion=1,
-                    Generator=2, FlatWorldLayers=json.dumps(flat), RandomSeed=Long(1),
-                    GameType=1, Difficulty=0, commandsEnabled=True, showcoordinates=True,
-                    hasBeenLoadedInCreative=True, spawnradius=0, spawnMobs=False,
-                    SpawnX=spawn[0], SpawnY=spawn[1], SpawnZ=spawn[2],
-                    Time=Long(5000), LastPlayed=Long(time.time()), baseGameVersion="*",
-                    NetworkVersion=819, InventoryVersion="1.21.90",
-                    lastOpenedWithVersion=[1,21,90,0,0],
-                    MinimumCompatibleClientVersion=[1,21,90,0,0],
-                    NetherScale=8, dofiretick=False, domobspawning=False,
-                    dodaylightcycle=False, doweathercycle=False))
-    return pack("<II", 10, len(data)) + data
 
-def crc_entry(n):
-    for _ in range(8):
-        n = (n >> 1) ^ (0x82f63b78 if n & 1 else 0)
-    return n
+def encodeTag(v):
+	if isinstance(v, bool):
+		return 1, pack("<B", v)
+	if isinstance(v, nbtLong):
+		return 4, pack("<q", v)
+	if isinstance(v, int):
+		return 3, pack("<i", v)
+	if isinstance(v, str):
+		return 8, EncodeString(v)
+	if isinstance(v, list):
+		return 9, pack("<Bi", 3, len(v)) + pack(f"<{len(v)}i", *v)
+	if isinstance(v, dict):
+		buf = bytearray()
+		for k, val in v.items():
+			kind, data = encodeTag(val)
+			buf.extend(bytes([kind]) + EncodeString(k) + data)
+		return 10, bytes(buf) + b"\0"
+	raise TypeError(v)
 
-CRC_TABLE = tuple(map(crc_entry, range(256)))
 
-def checksum(data):
-    c = 0xffffffff
-    for b in data:
-        c = (c >> 8) ^ CRC_TABLE[(c ^ b) & 255]
-    c ^= 0xffffffff
-    return (((c >> 15) | (c << 17)) + 0xa282ead8) & 0xffffffff
+def encodeNBT(data):
+	return b"\x0a\0\0" + encodeTag(data)[1]
 
-def records(items):
-    """LevelDB journal fragments never straddle a 32 KiB page."""
-    left = 32768
-    for data in items:
-        start = True
-        while data:
-            if left < 7:
-                yield bytes(left)
-                left = 32768
-            part, data = data[:left-7], data[left-7:]
-            typ = (2 if start else 3) if data else (1 if start else 4)
-            yield pack("<IHB", checksum(bytes([typ])+part), len(part), typ) + part
-            left -= 7 + len(part)
-            start = False
 
-def sized(b):
-    n = len(b)
-    head = bytearray()
-    while n >= 128:
-        head.append(128 | (n & 127))
-        n >>= 7
-    head.append(n)
-    return bytes(head) + b
+def encodeLevelData(title, spawn):
+	flat = {
+		"biome_id": 1,
+		"block_layers": [{"block_name": "minecraft:air", "count": 1}],
+		"encoding_version": 6,
+		"structure_options": None,
+		"world_version": "version.post_1_18",
+	}
+	data = encodeNBT(
+		{
+			"LevelName": title,
+			"StorageVersion": 9,
+			"WorldVersion": 1,
+			"Generator": 2,
+			"FlatWorldLayers": json.dumps(flat),
+			"RandomSeed": nbtLong(1),
+			"GameType": 1,
+			"Difficulty": 0,
+			"commandsEnabled": True,
+			"showcoordinates": True,
+			"hasBeenLoadedInCreative": True,
+			"spawnradius": 0,
+			"spawnMobs": False,
+			"SpawnX": spawn[0],
+			"SpawnY": spawn[1],
+			"SpawnZ": spawn[2],
+			"Time": nbtLong(5000),
+			"LastPlayed": nbtLong(time.time()),
+			"baseGameVersion": "*",
+			"NetworkVersion": 819,
+			"InventoryVersion": "1.21.90",
+			"lastOpenedWithVersion": [1, 21, 90, 0, 0],
+			"MinimumCompatibleClientVersion": [1, 21, 90, 0, 0],
+			"NetherScale": 8,
+			"dofiretick": False,
+			"domobspawning": False,
+			"dodaylightcycle": False,
+			"doweathercycle": False,
+		}
+	)
+	return pack("<II", 10, len(data)) + data
 
-def manifest():
-    return b"".join(records([b"\x01" + sized(b"leveldb.BytewiseComparator")
-                            + b"\x02\x01\x03\x02\x04\x00"]))
+
+def crcEntry(n):
+	for _ in range(8):
+		n = (n >> 1) ^ (0x82F63B78 if n & 1 else 0)
+	return n
+
+
+crcTable = tuple(map(crcEntry, range(256)))
+
+
+def RecordChecksum(data):
+	c = 0xFFFFFFFF
+	for b in data:
+		c = (c >> 8) ^ crcTable[(c ^ b) & 255]
+	c ^= 0xFFFFFFFF
+	return (((c >> 15) | (c << 17)) + 0xA282EAD8) & 0xFFFFFFFF
+
+
+def encodeRecords(items):
+	"""日志记录跨越 32 KiB 页时分片，页尾不足一个头部的部分补零。"""
+	left = 32768
+	for data in items:
+		start = True
+		while data:
+			if left < 7:
+				yield bytes(left)
+				left = 32768
+			part, data = data[: left - 7], data[left - 7 :]
+			typ = (2 if start else 3) if data else (1 if start else 4)
+			yield pack("<IHB", RecordChecksum(bytes([typ]) + part), len(part), typ) + part
+			left -= 7 + len(part)
+			start = False
+
+
+def encodeVarBytes(b):
+	n = len(b)
+	head = bytearray()
+	while n >= 128:
+		head.append(128 | (n & 127))
+		n >>= 7
+	head.append(n)
+	return bytes(head) + b
+
+
+def EncodeManifest():
+	return b"".join(
+		encodeRecords(
+			[b"\x01" + encodeVarBytes(b"leveldb.BytewiseComparator") + b"\x02\x01\x03\x02\x04\x00"]
+		)
+	)
+
 
 @lru_cache(None)
-def entry(block):
-    name, states = block
-    return nbt(dict(name="minecraft:"+name, states=dict(states), version=18168865))
+def encodePaletteEntry(block):
+	name, states = block
+	return encodeNBT({"name": "minecraft:" + name, "states": dict(states), "version": 18168865})
 
-AIR = ("air", ())
 
-def section(sy, cells):
-    palette = {AIR: 0}
-    indices = [0]*4096
-    for pos, block in cells.items():
-        indices[pos] = palette.setdefault(block, len(palette))
-    bits = next(b for b in (1,2,3,4,5,6,8,16) if len(palette) <= 1 << b)
-    per = 32 // bits
-    words = [0]*((4096+per-1)//per)
-    for i, idx in enumerate(indices):
-        words[i//per] |= idx << (bits*(i%per))
-    return (pack("<BBbB", 9, 1, sy, bits*2) + pack("<%dI" % len(words), *words)
-            + pack("<I", len(palette)) + b"".join(map(entry, palette)))
+airBlock = ("air", ())
 
-def chunks(blocks):
-    groups = defaultdict(lambda: defaultdict(dict))
-    for (x,y,z), b in blocks.items():
-        i = ((x & 15) << 8) | ((z & 15) << 4) | (y & 15)
-        groups[x//16,z//16][y//16][i] = b
-    for coord, layers in sorted(groups.items()):
-        key = pack("<ii", *coord)
-        yield key+b",", bytes([41])
-        yield key+b"6", pack("<i", 2)
-        heights = [0]*256
-        for sy, cells in sorted(layers.items()):
-            yield key+b"/"+pack("<b", sy), section(sy, cells)
-            for i in cells:
-                j = (i >> 8) + (i & 240)
-                heights[j] = max(heights[j], sy*16 + (i & 15) + 65)
-        yield key+b"+", pack("<256h", *heights) + pack("<Bi", 0, 1)*24
 
-def batches(blocks):
-    for seq, (key, val) in enumerate(chunks(blocks), 1):
-        yield pack("<QIB", seq, 1, 1) + sized(key) + sized(val)
+def encodeSubChunk(sy, cells):
+	palette = {airBlock: 0}
+	indices = [0] * 4096
+	for pos, block in cells.items():
+		indices[pos] = palette.setdefault(block, len(palette))
+	bits = next(b for b in (1, 2, 3, 4, 5, 6, 8, 16) if len(palette) <= 1 << b)
+	per = 32 // bits
+	words = [0] * ((4096 + per - 1) // per)
+	for i, idx in enumerate(indices):
+		words[i // per] |= idx << (bits * (i % per))
+	return (
+		pack("<BBbB", 9, 1, sy, bits * 2)
+		+ pack(f"<{len(words)}I", *words)
+		+ pack("<I", len(palette))
+		+ b"".join(map(encodePaletteEntry, palette))
+	)
 
-def write(path, title, spawn, blocks):
-    """Write a minimal Bedrock world archive.
 
-    ``blocks`` maps (x, y, z) to (short block name, sorted state pairs).  The
-    archive intentionally contains only the Overworld records needed by a
-    normal Bedrock client.  Coordinate limits are checked by build.py.
-    """
-    if not blocks:
-        raise ValueError("at least one non-air block is required")
-    if any(len(pos) != 3 for pos in blocks):
-        raise ValueError("block positions must be [x, y, z]")
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as f:
-        f.writestr("level.dat", metadata(title, spawn))
-        f.writestr("levelname.txt", title.encode())
-        f.writestr("db/CURRENT", b"MANIFEST-000000\n")
-        f.writestr("db/MANIFEST-000000", manifest())
-        with f.open("db/000001.log", "w") as out:
-            for part in records(batches(blocks)):
-                out.write(part)
+def encodeChunks(blocks):
+	groups = defaultdict(lambda: defaultdict(dict))
+	for (x, y, z), b in blocks.items():
+		i = ((x & 15) << 8) | ((z & 15) << 4) | (y & 15)
+		groups[x // 16, z // 16][y // 16][i] = b
+	for coord, layers in sorted(groups.items()):
+		key = pack("<ii", *coord)
+		yield key + b",", bytes([41])
+		yield key + b"6", pack("<i", 2)
+		heights = [0] * 256
+		for sy, cells in sorted(layers.items()):
+			yield key + b"/" + pack("<b", sy), encodeSubChunk(sy, cells)
+			for i in cells:
+				j = (i >> 8) + (i & 240)
+				heights[j] = max(heights[j], sy * 16 + (i & 15) + 65)
+		yield key + b"+", pack("<256h", *heights) + pack("<Bi", 0, 1) * 24
+
+
+def EncodeBatches(blocks):
+	for seq, (key, val) in enumerate(encodeChunks(blocks), 1):
+		yield pack("<QIB", seq, 1, 1) + encodeVarBytes(key) + encodeVarBytes(val)
+
+
+def WriteMCWorld(path, title, spawn, blocks):
+	"""方块以世界坐标为键，值为短名和按键排序的状态。只写主世界。"""
+	if not blocks:
+		raise ValueError("至少需要一个非空气方块")
+	if any(len(pos) != 3 for pos in blocks):
+		raise ValueError("方块坐标格式应为 [x, y, z]")
+	with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as f:
+		f.writestr("level.dat", encodeLevelData(title, spawn))
+		f.writestr("levelname.txt", title.encode())
+		f.writestr("db/CURRENT", b"MANIFEST-000000\n")
+		f.writestr("db/MANIFEST-000000", EncodeManifest())
+		with f.open("db/000001.log", "w") as out:
+			for part in encodeRecords(EncodeBatches(blocks)):
+				out.write(part)

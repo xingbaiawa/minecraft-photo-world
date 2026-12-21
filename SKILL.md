@@ -5,7 +5,8 @@ metadata:
   version: "1"
   release-status: "unpublished"
   post-release-updates: "0"
-  version-policy: "开发期间、首次发布和发布后的第一次更新均保持版本 1，发布后的第二次更新升至版本 2。"
+  next-version: "2"
+  bump-at-post-release-update: "2"
 ---
 
 # Minecraft 建筑重建
@@ -46,7 +47,3 @@ metadata:
 
    查看构建报告的 quality、materials 和 vegetation，说明未通过、未检查及推断项。保留最终世界、标注、模板、数值方案、预览与报告。
 5. 补图时增加新观测，运行 survey.py --previous 指定旧测量报告，重算相关材质、比例与地标。检查新旧差异和冲突，优先修订原先遮挡的区域，复核相邻结构。保留各版文件。
-
-## 自检
-
-    python3 -I -S -B scripts/selftest.py
