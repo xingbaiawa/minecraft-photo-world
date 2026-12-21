@@ -1,0 +1,63 @@
+"""Piecewise landmark calibration of axis-aligned design coordinates."""
+import argparse
+import json
+from pathlib import Path
+from bisect import bisect_right
+from copy import deepcopy
+
+def axis(knots):
+    if not knots:
+        return lambda x:x
+    if len(knots)<2 or any(type(i) is not int for pair in knots for i in pair):
+        raise ValueError("Need at least two integer pairs per calibrated axis")
+    xs,ys=zip(*knots)
+    if any(b<=a for t in (xs,ys) for a,b in zip(t,t[1:])):
+        raise ValueError("Anchor pairs must increase strictly. Do not mirror directional blocks.")
+    def project(x):
+        i=max(0,min(len(xs)-2,bisect_right(xs,x)-1))
+        return ys[i]+round((x-xs[i])*(ys[i+1]-ys[i])/(xs[i+1]-xs[i]))
+    return project
+
+def calibrate(plan,anchors):
+    out=deepcopy(plan)
+    maps=[axis(anchors.get(k)) for k in "xyz"]
+    def point(p):
+        return [fn(a) for fn,a in zip(maps,p)]
+    def expand(part,offset=(0,0,0)):
+        kind=part.get("type","box")
+        if kind in ("repeat","group"):
+            delta=part.get("offset",[0,0,0])
+            if len(delta)!=3 or any(type(t) is not int for t in delta):
+                raise ValueError("Invalid group offset")
+            offset=[a+b for a,b in zip(offset,delta)]
+            for i in range(part.get("count",1)):
+                shift=[a+i*b for a,b in zip(offset,part.get("step",[0,0,0]))]
+                for child in part.get("parts") or [part["part"]]:
+                    yield from expand(child,shift)
+            return
+        if kind not in ("box","line","hip_roof","gable_roof","block",
+                        "tree","grove","greenbelt","plant_clearance"):
+            raise ValueError("Regenerate curved primitives from measured radii before calibration")
+        mapped=dict(part)
+        for k in ("from","to","pos"):
+            if k in part:
+                mapped[k]=point([a+b for a,b in zip(part[k],offset)])
+        yield mapped
+    for k in ("parts","blocks"):
+        out[k]=[p for part in plan.get(k,[]) for p in expand(part)]
+    if "spawn" in plan:
+        out["spawn"]=point(plan["spawn"])
+    out["checkpoints"]=[point(p) for p in plan.get("checkpoints",[])]
+    out["cuts"]=sorted(set(map(maps[1],plan.get("cuts",[]))))
+    out.setdefault("calibration",[]).append(anchors)
+    return out
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("plan",type=Path)
+    p.add_argument("anchors",type=Path)
+    p.add_argument("output",type=Path)
+    a=p.parse_args()
+    result=calibrate(*(json.loads(f.read_text(encoding="utf-8-sig")) for f in (a.plan,a.anchors)))
+    with a.output.open("x",encoding="utf8") as f:
+        json.dump(result,f,ensure_ascii=False)

@@ -1,0 +1,199 @@
+[
+  {
+    "family": "石材板面",
+    "names": [
+      "smooth_stone",
+      "polished_andesite",
+      "polished_diorite",
+      "polished_deepslate",
+      "iron_block",
+      "quartz_block",
+      "smooth_quartz"
+    ],
+    "inspect": "对照格边是否有连续金属边框、颗粒粗细和面内亮暗过渡。",
+    "compare": "光滑石头、磨制石材、铁块与石英。用阴影外的同一构件复查。"
+  },
+  {
+    "family": "颗粒石材",
+    "names": [
+      "andesite",
+      "diorite",
+      "stone",
+      "cobblestone",
+      "gravel"
+    ],
+    "inspect": "看圆石的块状裂隙、闪长岩的深色斑点和砂砾的细颗粒。",
+    "compare": "安山岩与石头的差别常被光影掩盖。若构件悬挑，注意砂砾需要支撑。"
+  },
+  {
+    "family": "砌体",
+    "names": [
+      "stone_bricks",
+      "cracked_stone_bricks",
+      "brick_block",
+      "deepslate_tiles"
+    ],
+    "inspect": "比较长砖长宽比和错缝周期，辨认面内纹理与实际格边。",
+    "compare": "砖块、石砖与深板岩瓦，砖纹不能直接当作格距。"
+  },
+  {
+    "family": "半砖",
+    "suffix": [
+      "_slab"
+    ],
+    "inspect": "检查上下留空、水平边界和邻接整格。侧面高度可能只有半格。",
+    "compare": "地毯、完整方块和双层台阶。竖向状态写 @top 或 @bottom。"
+  },
+  {
+    "family": "楼梯",
+    "suffix": [
+      "_stairs"
+    ],
+    "inspect": "从侧面找到高边和内凹，沿高边确认世界方向。",
+    "compare": "两层半砖、倒放楼梯、正放楼梯。写 @方向:top 或 @方向:bottom，转角额外检查邻格。"
+  },
+  {
+    "family": "染色面",
+    "names": [
+      "terracotta"
+    ],
+    "suffix": [
+      "_wool",
+      "_concrete",
+      "_concrete_powder",
+      "_terracotta"
+    ],
+    "inspect": "放大看纤维、细粉、平滑面或低饱和土色。比较不受直射光影响的区域。",
+    "compare": "羊毛、混凝土、混凝土粉末、陶瓦。粉末需要支撑，颜色不确定时保留候选。"
+  },
+  {
+    "family": "玻璃",
+    "names": [
+      "glass",
+      "glass_pane"
+    ],
+    "suffix": [
+      "_stained_glass",
+      "_stained_glass_pane"
+    ],
+    "inspect": "从窗台露出厚度、转角和边缘连接判断几何。",
+    "compare": "整格玻璃、玻璃板、空洞、铁栏杆。反射会掩盖后方物体。"
+  },
+  {
+    "family": "墙体",
+    "suffix": [
+      "_wall"
+    ],
+    "inspect": "检查中心柱、上下连续性和四向墙臂高度。",
+    "compare": "栅栏和砌块。四向连接与 wall_post_bit 随邻格变化。"
+  },
+  {
+    "family": "栅栏与杆",
+    "names": [
+      "iron_bars"
+    ],
+    "suffix": [
+      "_fence"
+    ],
+    "inspect": "检查竖杆间距、横档数量、端部粗细和连接规律。",
+    "compare": "玻璃板、铁栏杆、栅栏。连接横杆宽度不是整格标尺。"
+  },
+  {
+    "family": "木料",
+    "suffix": [
+      "_log",
+      "_planks",
+      "_wood"
+    ],
+    "inspect": "寻找端面年轮、纵向树皮和横向拼板的重复边界。",
+    "compare": "原木、木板和六面树皮块。原木用 @x、@y、@z 标明轴。"
+  },
+  {
+    "family": "树冠",
+    "suffix": [
+      "_leaves"
+    ],
+    "inspect": "检查孔隙、斑点、边缘不规则程度和枝干支撑。",
+    "compare": "木板、羊毛与树叶。用结构判断树种，核对持久化状态。"
+  },
+  {
+    "family": "冰雪",
+    "names": [
+      "snow",
+      "snow_layer",
+      "ice",
+      "blue_ice",
+      "packed_ice"
+    ],
+    "inspect": "侧看厚度与透光，检查裂纹、镜面反射、下方轮廓。",
+    "compare": "雪层与雪块、普通冰与浮冰、蓝冰和染色玻璃。看清透光前不按蓝度定名。"
+  },
+  {
+    "family": "流体",
+    "names": [
+      "water",
+      "lava",
+      "flowing_water",
+      "flowing_lava"
+    ],
+    "inspect": "检查斜面、流动、边缘液位和光源分布。",
+    "compare": "静止水源、流动水、岩浆与反光地面。只有明确源头才用 @source。"
+  },
+  {
+    "family": "灯具",
+    "names": [
+      "lantern",
+      "soul_lantern",
+      "sea_lantern",
+      "glowstone"
+    ],
+    "inspect": "看底座、悬挂点、顶环与发光区域的形状。",
+    "compare": "灯笼、灵魂灯、海晶灯和荧石。灯笼注明 @standing 或 @hanging。"
+  },
+  {
+    "family": "贴附构件",
+    "names": [
+      "ladder",
+      "trapdoor"
+    ],
+    "suffix": [
+      "_trapdoor"
+    ],
+    "inspect": "检查贴墙方向、横档、铰链、开合角和所在半格。",
+    "compare": "梯子、活板门、栅栏和装饰格栅。梯面朝向与支撑面相反。"
+  },
+  {
+    "family": "柱材",
+    "names": [
+      "bone_block",
+      "quartz_pillar"
+    ],
+    "inspect": "比较纵纹和横截面，查找相邻转向处的端面。",
+    "compare": "骨块、石英柱和光滑石英，优先核对柱轴。"
+  },
+  {
+    "family": "金属面",
+    "names": [
+      "iron_block",
+      "gold_block",
+      "waxed_copper",
+      "waxed_oxidized_copper",
+      "netherite_block"
+    ],
+    "inspect": "检查边框、铆钉、拼板周期与锈斑是否跨格。",
+    "compare": "铁、金、铜、下界合金与染色建材。相同外观无法单凭画面判断是否涂蜡。"
+  },
+  {
+    "family": "深色表面",
+    "names": [
+      "obsidian",
+      "blackstone",
+      "coal_block",
+      "dried_kelp_block",
+      "dark_prismarine",
+      "black_concrete"
+    ],
+    "inspect": "检查紫色裂纹、深绿叶片层次、规则网格和反光。",
+    "compare": "黑曜石、黑石、干海带块、暗海晶石、煤块和黑色混凝土。避开纯黑阴影。"
+  }
+]
