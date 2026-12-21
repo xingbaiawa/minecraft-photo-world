@@ -1,5 +1,6 @@
 ---
 name: minecraft-photo-world
+license: AGPL-3.0-only
 description: "从建筑照片、游戏截图、概念图或图纸重建 Minecraft 基岩版建筑。先辨认方块和状态，建立项目材质表，按格数校正透视，再分区建模、设计室内并导出带坐标的 .mcworld。支持多视角融合、局部纠偏、地形绿化、纹理预览、免跳通行检查与存档对照。"
 metadata:
   version: "1"
