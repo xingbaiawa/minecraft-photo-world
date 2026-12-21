@@ -2,6 +2,7 @@
 from functools import lru_cache
 from random import Random
 from materials import FLOWERS, preset
+from custom_tree import custom_shape
 
 SOIL = {"grass_block", "dirt", "coarse_dirt", "podzol", "rooted_dirt", "moss_block"}
 # Height counts vertical logs, not the cap of leaves above them.
@@ -224,13 +225,18 @@ def plant(blocks, jobs, protected, resolve, report=None):
     def nearby(x, z, distance):
         return any((x+i, z+k) in bases for i,k in neighbours(distance))
 
-    def place(root, species, seed, height=None):
+    def place(root, species, seed, height=None, design=None):
         x, y, z = root
-        size = 2 if species == "dark_oak" else 1
-        feet = [(x+i, z+k) for i in range(size) for k in range(size)]
+        if design is not None:
+            candidate = custom_shape(root, design, resolve, seed)
+            feet = [(u,w) for (u,v,w),(m,_) in candidate.items() if v == y and m.endswith("_log")]
+        else:
+            size = 2 if species == "dark_oak" else 1
+            feet = [(x+i, z+k) for i in range(size) for k in range(size)]
         if not all(soil(blocks, (u, y-1, v)) for u, v in feet):
             return "unsuitable ground"
-        candidate = tree_shape(root, species, seed, height)
+        if design is None:
+            candidate = tree_shape(root, species, seed, height)
         for pos, (m, _) in candidate.items():
             if not free(pos) or pos in blocks and (pos not in foliage or m.endswith("_log")):
                 return f"obstacle or boundary at {pos}"
@@ -269,7 +275,7 @@ def plant(blocks, jobs, protected, resolve, report=None):
         props.update(persistent_bit=True, update_bit=False)
         return value[0], tuple(sorted(props.items()))
 
-    priority = {"tree": 0, "grove": 1, "greenbelt": 2, "plant_clearance": 3}
+    priority = {"tree": 0, "custom_tree": 0, "grove": 1, "greenbelt": 2, "plant_clearance": 3}
     for p, lo, hi in sorted(jobs, key=lambda item: priority[item[0]["type"]]):
         kind = p["type"]
         seed = p.get("seed", 0)
@@ -279,7 +285,11 @@ def plant(blocks, jobs, protected, resolve, report=None):
                 "Planting area outside Overworld")
         if kind == "plant_clearance":
             continue
-        if kind == "tree":
+        if kind == "custom_tree":
+            error = place(lo, None, seed, design=p)
+            require(not error, f"Cannot place custom tree at {lo}: {error}")
+            result = dict(type=kind, root=lo, branches=len(p["branches"]), crowns=len(p["crowns"]))
+        elif kind == "tree":
             species = single_species(p, resolve)
             height = p.get("height")
             error = place(lo, species, seed, height)

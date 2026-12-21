@@ -270,6 +270,34 @@ def span_result(rows):
     return result
 
 
+def tree_form(item, groups):
+    """Consolidate visual judgements about growth form independently of species."""
+    votes = defaultdict(list)
+    rows = []
+    require(item.get("observations"), "Missing tree observations")
+    for obs in item["observations"]:
+        view, form = obs.get("view"), obs.get("form")
+        confidence = obs.get("confidence")
+        require(text(view) and text(obs.get("at")) and text(obs.get("note")),
+                "Identify the view, location and visible tree structure")
+        require(form in ("vanilla", "decorative", "uncertain") and confidence in RANK,
+                "Invalid tree form or confidence")
+        group = groups.get(view, view)
+        rows.append(dict(obs, group=group))
+        if form != "uncertain" and RANK[confidence]:
+            votes[group].append((RANK[confidence], form))
+    result = decide(votes)
+    result["observations"] = rows
+    if result["dissent"] or result["conflicting_groups"]:
+        result.update(status="conflict", selected=None)
+    if not result["selected"] and "assume" in item:
+        guess = item["assume"]
+        require(guess.get("form") in ("vanilla", "decorative") and text(guess.get("reason")),
+                "State a provisional tree form and why it fits")
+        result.update(selected=guess["form"], assumption=guess["reason"])
+    return result
+
+
 def survey(data):
     groups = data.get("groups", {})
     require(all(text(k) and text(v) for k, v in groups.items()), "Invalid view groups")
@@ -310,7 +338,12 @@ def survey(data):
     scales = {k: {axis: span_result(rows) for axis, rows in axes.items()} for k, axes in runs.items()}
     review = [k for k, v in surfaces.items() if v["status"] in ("uncertain","conflict")
               or any(d["dissent"] or d["conflicting_groups"] for d in (v, v["identity"]))]
-    return dict(surfaces=surfaces, review=review, scales=scales)
+    result = dict(surfaces=surfaces, review=review, scales=scales)
+    if data.get("trees"):
+        trees = {name: tree_form(item, groups) for name, item in data["trees"].items()}
+        result.update(trees=trees, tree_review=[name for name, row in trees.items()
+                      if row["status"] in ("uncertain", "conflict")])
+    return result
 
 
 def for_fusion(data, report):
@@ -335,7 +368,26 @@ def bind(template, report):
     plan = deepcopy(template)
     palette = plan.setdefault("palette", {})
     used = set()
+    noted = set()
     def visit(part):
+        kind = part.get("type")
+        if kind in ("tree", "grove", "custom_tree") and (report.get("trees") or "tree_id" in part):
+            ident = part.get("tree_id")
+            require(text(ident) and ident in report.get("trees", {}),
+                    "Link each tree or grove to a surveyed tree_id")
+            rec = report["trees"][ident]
+            require(rec["selected"], f"Check the evidence or state an assumption for tree {ident}")
+            require(rec["selected"] != "decorative" or kind == "custom_tree",
+                    f"Decorative tree {ident} needs a designed branch and crown layout")
+            if ident not in noted and "assumption" in rec:
+                plan.setdefault("inference_notes", []).append(f"{ident}: {rec['assumption']}")
+                noted.add(ident)
+        if kind == "custom_tree":
+            for crown in part.get("crowns", []):
+                require(isinstance(crown, dict), "Each crown needs at and radii")
+                key = crown.get("leaves")
+                if isinstance(key, str) and key.startswith("$"):
+                    used.add(key)
         block = part.get("block")
         if isinstance(block, dict) and str(block.get("name", "")).startswith("$"):
             alias = block["name"]
@@ -384,6 +436,8 @@ if __name__ == "__main__":
     report = survey(data)
     save(args.output, report)
     print(len(report["surfaces"]), "surfaces. Review:", ", ".join(report["review"]) or "none")
+    if "trees" in report:
+        print(len(report["trees"]), "tree forms. Review:", ", ".join(report["tree_review"]) or "none")
     for face, axes in report["scales"].items():
         for axis, row in axes.items():
             if row["runs"]:

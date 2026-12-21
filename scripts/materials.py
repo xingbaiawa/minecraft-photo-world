@@ -43,7 +43,8 @@ SWATCHES.update({"sand":"dccfa3","red_sand":"bd6621","dark_prismarine":"335b50",
                  "birch_leaves":"74954b","spruce_leaves":"466844",
                  "jungle_leaves":"568532","acacia_leaves":"67933c","dark_oak_leaves":"365c23",
                  "mangrove_leaves":"4c782c","birch_log":"d6d2c7","birch_planks":"d7c185",
-                 "dark_oak_log":"413021","cherry_log":"41232a","cherry_planks":"e6b3ad"})
+                 "dark_oak_log":"413021","cherry_log":"41232a","cherry_planks":"e6b3ad",
+                 "acacia_log":"695e52","jungle_log":"554527","mangrove_log":"554638"})
 
 def preset(spec):
     name,_,mode=spec.partition("@")

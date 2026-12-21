@@ -56,10 +56,10 @@ def compile_plan(plan, vegetation_report=None):
                 for child in children:
                     expand(child,plus(offset,tuple(i*t for t in step)))
             return
-        if kind in ("tree", "grove", "greenbelt", "plant_clearance"):
+        if kind in ("tree", "custom_tree", "grove", "greenbelt", "plant_clearance"):
             require("mix" not in p and ("block" not in p or kind=="greenbelt"),
                     "Use species for trees and block for hedges")
-            if kind=="tree":
+            if kind in ("tree", "custom_tree"):
                 a=c=point("pos")
             else:
                 a,c=point("from"),point("to")

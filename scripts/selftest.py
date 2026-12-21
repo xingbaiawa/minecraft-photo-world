@@ -380,7 +380,80 @@ def test_vegetation():
         check(saved["vegetation"][1]["trees"]==len(roots)-1 and not saved["unlisted_blocks"],
               "Planting report")
 
+def test_tree_forms():
+    from support import inspect
+    from copy import deepcopy
+
+    def rejected(fn, *args):
+        try:
+            fn(*args)
+        except ValueError:
+            return
+        raise ValueError("Invalid tree evidence or geometry accepted")
+
+    obs = dict(view="a", at="canopy", note="Pruned fans along a bent leader",
+               confidence="high", form="decorative")
+    natural = dict(obs, view="b", form="vanilla", note="Straight trunk with a compact crown")
+    weak = dict(obs, confidence="medium")
+    bark = dict(view="a", at="trunk", note="Vertical grain", cues=["texture", "orientation"],
+                confidence="high", block="spruce_log@y")
+    tips = dict(bark, block="spruce_leaves", at="outer crown", note="Needle texture")
+    data = dict(groups={"zoom":"a"}, surfaces=dict(bark=dict(observations=[bark]),
+                tips=dict(observations=[tips])), trees={
+        "feature":dict(observations=[obs]), "row":dict(observations=[natural]),
+        "blur":dict(observations=[weak,dict(weak,view="zoom")]),
+        "clash":dict(observations=[obs,natural]),
+        "distant":dict(observations=[dict(weak,form="uncertain")],
+                       assume=dict(form="vanilla",reason="Matches adjacent row"))})
+    report = survey(data)
+    check(set(report["tree_review"])=={"blur","clash","distant"} and
+          report["trees"]["clash"]["selected"] is None, "View disagreement")
+    check(report["trees"]["blur"]["selected"] is None, "Crop counted twice")
+    data["trees"]["blur"]["observations"].append(dict(weak,view="b"))
+    check(survey(data)["trees"]["blur"]["selected"]=="decorative","Independent tree views")
+    ordinary = dict(type="tree",pos=[12,1,0],species="birch")
+    for ident in ("feature", "clash", "blur", "absent", None):
+        rejected(bind, dict(parts=[dict(ordinary, tree_id=ident)]), report)
+    rejected(bind, dict(parts=[dict(type="grove",tree_id="feature")]), report)
+
+    design = dict(type="custom_tree",tree_id="feature",pos=[0,1,0],seed=9,
+                  trunk="$bark",leaves="oak_leaves",base_radius=1,
+                  branches=[[[0,0,0],[0,3,0],[1,6,2],[3,8,2]],[[0,3,0],[-4,6,0]]],
+                  crowns=[dict(at=[3,8,2],radii=[3,2,2],drop=4),
+                          dict(at=[-4,6,0],radii=[2,1,2],leaves="$tips")])
+    pad = {"from":[-10,0,-8],"to":[26,0,12],"block":"grass_block"}
+    plan = bind(dict(parts=[pad,design,dict(ordinary,tree_id="row"),
+                            dict(ordinary,pos=[20,1,0],tree_id="distant")],
+                     spawn=[0,1,10],checkpoints=[[24,1,10]]),report)
+    check(len(plan["inference_notes"])==1, "Missing provisional choice")
+    blocks = compile_plan(plan)
+    check(blocks==compile_plan(plan) and not inspect(blocks)["detached_blocks"],"Tree support")
+    wood = {q:b for q,b in blocks.items() if b[0]=="spruce_log"}
+    check(inspect(wood)["components"]==1 and (3,9,2) in wood and (-4,7,0) in wood,
+          "Detached branch or missing anchor")
+    check({dict(v)["pillar_axis"] for m,v in wood.values()}==set("xyz"),"Branch log axes")
+    shifted = dict(parts=[pad,dict(type="group",offset=[2,0,1],parts=[design])],palette=plan["palette"])
+    check({(x+2,y,z+1):v for (x,y,z),v in blocks.items() if y and x<9}==
+          {q:v for q,v in compile_plan(shifted).items() if q[1]}, "Moved tree changed silhouette")
+    check(any(m=="spruce_leaves" for m,v in blocks.values()) and
+          all(dict(v)["persistent_bit"] for m,v in blocks.values() if m.endswith("_leaves")),
+          "Crown material binding or decay")
+    short = deepcopy(plan)
+    short["parts"][1]["crowns"][0]["drop"]=0
+    check(len(compile_plan(short)) < len(blocks), "Pendant foliage")
+    for bad in [dict(branches=[[[3,3,3],[0,4,0]]]),dict(crowns=[dict(at=[8,4,0],radii=[3,2,1])]),
+                dict(base_radius=4),dict(trunk="stone"),dict(pos=[0,318,0])]:
+        rejected(compile_plan,dict(parts=[pad,dict(design,**bad)],palette=plan["palette"]))
+    for obstacle in [{"pos":[0,3,0],"block":"stone"},{"pos":[1,0,0],"block":"water@source"},
+                     {"type":"plant_clearance","from":[3,8,2],"to":[3,10,2]}]:
+        rejected(compile_plan,dict(plan,parts=plan["parts"]+[obstacle]))
+    with tempfile.TemporaryDirectory() as folder:
+        source=Path(folder)/"plan.json"
+        source.write_text(json.dumps(dict(plan,name="Arbor")),encoding="utf8")
+        check(read(build(source,folder))[0]==blocks,"Custom tree readback")
+
 def main():
+    test_tree_forms()
     test_vegetation()
     test_reconstruction()
     test_survey()

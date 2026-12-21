@@ -36,7 +36,7 @@ def calibrate(plan,anchors):
                     yield from expand(child,shift)
             return
         if kind not in ("box","line","hip_roof","gable_roof","block",
-                        "tree","grove","greenbelt","plant_clearance"):
+                        "tree","custom_tree","grove","greenbelt","plant_clearance"):
             raise ValueError("Regenerate curved primitives from measured radii before calibration")
         mapped=dict(part)
         for k in ("from","to","pos"):

@@ -7,7 +7,7 @@
 - name 为不带后缀和坐标的名称。views 使用图像编号，inference_notes 记录结构假设。两项可省略，构建报告仅统计条目数。spawn 是脚部坐标，脚下有方块，脚和头为空。checkpoints 为同样的坐标数组。cuts 为水平剖切的 Y 数组，建议地板以上 1 至 2 格。
 - palette 将别名映射为基岩版短名或含 name 和 states 的对象。例 {"wood":"spruce_planks","stair":{"name":"oak_stairs","states":{"weirdo_direction":0,"upside_down_bit":false}}}。状态布尔值写 true 或 false。直接使用 scripts/preview.py 的 COLORS 中的短名，或在 palette 明确声明其他方块。colors 可按实际短名指定六位 RGB 字符串，无井号。粉色代表未知预览色。报告的 unlisted_blocks 需人工核查版本与状态，颜色表不验证游戏 ID。优先使用 glass、white_concrete、stone_bricks、oak_planks、sea_lantern 等简单材料。
 - parts 数组从前往后覆盖，然后应用 blocks 数组。普通图元用 block 引用别名或方块名。air 擦除。pos 为单点。默认 box 使用 from、to（包含两端），hollow 为 true 时只画外壳，内部已有方块不会被擦除。单格厚度的盒子是实心平面。line 沿端点插值。
-- [树木和绿化带](vegetation.md)的 tree、grove、greenbelt 在其他方块完成后种植。用 plant_clearance 指定禁种范围。它只影响植被图元，不放置方块。
+- [树木和绿化带](vegetation.md)的 tree、custom_tree、grove、greenbelt 在其他方块完成后种植。用 plant_clearance 指定禁种范围。它只影响植被图元，不放置方块。
 - type 为 repeat 或 group 时用 parts（或单个 part）、count 和 step，每次平移一个 step，允许嵌套。group 和 repeat 支持整数 offset，例如 {"type":"group","offset":[0,2,0],"parts":[{"pos":[6,64,9],"block":"stone"}]} 在 [6,66,9] 放置方块。各层偏移和每次重复的 step 累加。分区调整时同步修改独立的出生点和检查点，跨区楼梯与连廊单独核对。例如 {"type":"repeat","count":5,"step":[3,0,0],"part":{"from":[1,66,0],"to":[2,68,0],"block":"glass"}}。
 - cylinder、tower、cone、dome 用底部 center、radius、height，可选 hollow。gable_roof 和 hip_roof 用 from、to 给定屋檐到最高点的包围盒，默认薄壳，可设 solid。双坡屋顶 ridge_axis 为 x 或 z，山墙另补。
 - 楼梯使用 staircase，特殊形状可用 repeat。路线检查将支持的单格花卉视为可穿过，其余非空气方块占满整格，允许上下一级，不模拟门、梯子、水、碰撞形状或游戏物理。不要用穿过家具的路线代替实际走廊。
