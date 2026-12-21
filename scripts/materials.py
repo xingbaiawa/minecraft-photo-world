@@ -1,217 +1,67 @@
 """方块名称、状态简写和预览色。"""
 
+from registry import BlockInfo, BlockRegistry, BlockStates, IsHalfSlab, Lanterns
+
+BlockColors = {name: info["color"] for name, info in BlockRegistry.items()}
 FlowerColors = {
-	"poppy": "d74d39",
-	"dandelion": "f3c533",
-	"oxeye_daisy": "eee9d6",
-	"cornflower": "597adc",
-	"allium": "c289dd",
-	"azure_bluet": "dce8d1",
+	name: BlockColors[name]
+	for name in ("poppy", "dandelion", "oxeye_daisy", "cornflower", "allium", "azure_bluet")
 }
 
 
-BlockColors = {
-	"lime_terracotta": "687634",
-	"green_terracotta": "4c522a",
-	"cut_sandstone": "dfd3a5",
-	"cherry_leaves": "ecaabe",
-	"oak_leaves": "62863b",
-	"cracked_stone_bricks": "74736f",
-	"quartz_block": "eeeae3",
-	"dried_kelp_block": "354529",
-	"netherite_block": "433e43",
-	"yellow_wool": "edb41d",
-	"coal_block": "24242a",
-	"blue_ice": "75a9f5",
-	"ice": "9ec8f4",
-	"packed_ice": "91c9fc",
-	"snow": "f8fcff",
-	"smooth_quartz": "ebe8e3",
-	"quartz_pillar": "e8e4de",
-	"smooth_stone": "a4a5a6",
-	"bone_block": "e5e1ce",
-	"clay": "a0a9ba",
-	"gravel": "887e7a",
-	"cyan_terracotta": "565c60",
-	"andesite": "888889",
-	"polished_diorite": "c4c6c6",
-	"iron_bars": "98999a",
-	"brick_block": "a66050",
-	"white_concrete_powder": "e1e3e3",
-	"bamboo_planks": "d5bc55",
-	"lapis_block": "244faa",
-	"waxed_copper": "c57552",
-	"waxed_oxidized_copper": "55a48c",
-	"dead_bubble_coral_block": "847b77",
-	"polished_deepslate": "47474b",
-	"light_gray_carpet": "979796",
-	"stone_brick_wall": "82817d",
-	"andesite_wall": "888889",
-	"ladder": "a47c43",
-	"lantern": "de8636",
-	"soul_lantern": "43bbc6",
-	"water": "416ecd",
-	"lava": "f57c21",
-	"cobblestone_wall": "737373",
-	"oak_fence": "a98957",
-	"spruce_fence": "775134",
-	"nether_brick_fence": "352028",
-	"trapdoor": "987343",
-	"iron_trapdoor": "bebebe",
-	"light_gray_concrete_powder": "9d9c97",
-	"diorite": "bababc",
-}
-for stem, color in {
-	"smooth_stone": "a4a5a6",
-	"polished_andesite": "939496",
-	"andesite": "888889",
-	"quartz": "e6e2de",
-	"smooth_quartz": "ebe8e3",
-	"stone_brick": "82817d",
-	"polished_deepslate": "47474b",
-	"normal_stone": "838382",
-	"oak": "c29962",
-	"spruce": "825333",
-	"dark_oak": "503522",
-}.items():
-	for suffix in ["_slab"] if stem == "smooth_stone" else ["_slab", "_stairs"]:
-		BlockColors[stem + suffix] = color
-
-# 颜色只用于绘图，不参与材质判断。
-for dye, wool, terracotta in zip(
-	[
-		"white",
-		"orange",
-		"magenta",
-		"light_blue",
-		"yellow",
-		"lime",
-		"pink",
-		"gray",
-		"light_gray",
-		"cyan",
-		"purple",
-		"blue",
-		"brown",
-		"green",
-		"red",
-		"black",
-	],
-	[
-		"e9ecec",
-		"f07613",
-		"bd44b3",
-		"3aafd9",
-		"edb41d",
-		"70b919",
-		"ed8dac",
-		"3e4447",
-		"8e8e86",
-		"158991",
-		"792aac",
-		"35399d",
-		"724728",
-		"546d1b",
-		"a12722",
-		"141519",
-	],
-	[
-		"d1b2a1",
-		"a15325",
-		"95576c",
-		"716c89",
-		"ba8523",
-		"687634",
-		"a14e4e",
-		"392a23",
-		"876b62",
-		"565c60",
-		"764656",
-		"4a3c5b",
-		"4d3323",
-		"4c522a",
-		"8e3c2e",
-		"251610",
-	],
-):
-	for suffix, rgb in (
-		("_wool", wool),
-		("_terracotta", terracotta),
-		("_concrete_powder", wool),
-		("_stained_glass", wool),
-		("_stained_glass_pane", wool),
-	):
-		BlockColors.setdefault(dye + suffix, rgb)
-BlockColors.update(FlowerColors)
-BlockColors.update(
-	{
-		"sand": "dccfa3",
-		"red_sand": "bd6621",
-		"dark_prismarine": "335b50",
-		"birch_leaves": "74954b",
-		"spruce_leaves": "466844",
-		"jungle_leaves": "568532",
-		"acacia_leaves": "67933c",
-		"dark_oak_leaves": "365c23",
-		"mangrove_leaves": "4c782c",
-		"birch_log": "d6d2c7",
-		"birch_planks": "d7c185",
-		"dark_oak_log": "413021",
-		"cherry_log": "41232a",
-		"cherry_planks": "e6b3ad",
-		"acacia_log": "695e52",
-		"jungle_log": "554527",
-		"mangrove_log": "554638",
-	}
-)
-
-
-def ParseBlock(spec):
-	name, _, mode = spec.partition("@")
-	name = name.removeprefix("minecraft:")
-	if name == "ladder" and mode:
-		faces = ("north", "south", "west", "east")
-		if mode not in faces:
-			raise ValueError("梯子方向应为 @north、@south、@west 或 @east")
-		return {"name": name, "states": {"facing_direction": 2 + faces.index(mode)}}
-	if name in ("lantern", "soul_lantern") and mode:
-		if mode not in ("hanging", "standing"):
-			raise ValueError("灯笼状态应为 @hanging 或 @standing")
-		return {"name": name, "states": {"hanging": mode == "hanging"}}
-	if name in ("water", "lava") and mode:
-		if mode != "source":
-			raise ValueError("流体应指定 @source 或显式填写 liquid_depth")
-		return {"name": name, "states": {"liquid_depth": 0}}
+def parseMode(name, mode):
+	fields = BlockInfo(name).get("states", {})
+	if not mode:
+		return {}
 	if name.endswith("_stairs"):
-		face, _, half = (mode or "east").partition(":")
-		if face not in ("east", "west", "south", "north") or half not in ("", "bottom", "top"):
-			raise ValueError("楼梯方向应为 @east、@west、@north 或 @south，可附加 :top")
-		return {
-			"name": name,
-			"states": {
-				"weirdo_direction": ("east", "west", "south", "north").index(face),
-				"upside_down_bit": half == "top",
-			},
-		}
-	if name.endswith("_slab") and not name.endswith("_double_slab"):
-		mode = mode or "bottom"
-		if mode not in ("top", "bottom"):
-			raise ValueError("半砖位置应为 @top 或 @bottom")
-		return {"name": name, "states": {"minecraft:vertical_half": mode}}
-	if name.endswith("_leaves") and name in BlockColors:
-		if mode:
-			raise ValueError("树叶没有轴向")
-		return {"name": name, "states": {"persistent_bit": True, "update_bit": False}}
-	if name in ("bone_block", "quartz_pillar", "smooth_quartz", "quartz_block") or name.endswith("_log"):
-		if mode not in ("", "x", "y", "z"):
-			raise ValueError("柱轴应为 x、y 或 z")
-		props = {"pillar_axis": mode or "y"}
-		if name == "bone_block":
-			props["deprecated"] = 0
-		return {"name": name, "states": props}
-	if mode:
-		raise ValueError("未知的方块简写 " + spec)
-	return {"name": name}
+		face, sep, half = mode.partition(":")
+		faces = ("east", "west", "south", "north")
+		if face not in faces or sep and half not in ("bottom", "top"):
+			raise ValueError("楼梯方向应为 @east、@west、@north 或 @south，可附加 :top 或 :bottom")
+		props = {"weirdo_direction": faces.index(face)}
+		if sep:
+			props["upside_down_bit"] = half == "top"
+		return props
+	if IsHalfSlab(name):
+		return {"minecraft:vertical_half": mode}
+	if "pillar_axis" in fields:
+		return {"pillar_axis": mode}
+	if "torch_facing_direction" in fields and mode != "unknown":
+		return {"torch_facing_direction": mode}
+	if name in Lanterns and mode in ("hanging", "standing"):
+		return {"hanging": mode == "hanging"}
+	if "liquid_depth" in fields and mode == "source":
+		return {"liquid_depth": 0}
+	faces = ("down", "up", "north", "south", "west", "east")
+	if mode in faces:
+		for key in ("minecraft:cardinal_direction", "minecraft:facing_direction", "minecraft:block_face"):
+			if key in fields:
+				return {key: mode}
+		if "facing_direction" in fields and (name != "ladder" or mode in faces[2:]):
+			return {"facing_direction": faces.index(mode)}
+	raise ValueError(f"未知的方块简写 {name}@{mode}")
+
+
+def ParseBlock(spec, explicit=False):
+	"""识图时仅返回观测到的状态，建造时补全默认值。"""
+	if isinstance(spec, str):
+		name, sep, mode = spec.partition("@")
+		if sep and not mode:
+			raise ValueError("方块简写不完整")
+		name = name.removeprefix("minecraft:")
+		props = parseMode(name, mode)
+	elif isinstance(spec, dict) and isinstance(spec.get("name"), str):
+		name = spec["name"].removeprefix("minecraft:")
+		props = spec.get("states", {})
+	else:
+		raise ValueError("需要方块简写或含 name 的材质对象")
+	states = BlockStates(name, props)
+	result = {"name": name}
+	if explicit:
+		states = props.copy()
+	if states:
+		result["states"] = states
+	return result
 
 
 def NewBlockMixer(weights, seed, resolve):

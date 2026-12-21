@@ -11,30 +11,28 @@ if __name__ == "__main__":
 
 from materials import FlowerColors
 from plan_io import Check, ReadJSON, WriteJSON
-from preview import PreviewColors
+from registry import BlockRegistry, Lanterns
 from site_scale import CheckSiteSize
 from support import CheckSupport
 
 moveDirs = ((1, 0), (-1, 0), (0, 1), (0, -1))
-invalidFloors = set(FlowerColors) | {
-	"water",
-	"flowing_water",
-	"lava",
-	"flowing_lava",
-	"lantern",
-	"soul_lantern",
-	"ladder",
-	"iron_bars",
+invalidFloors = set(FlowerColors) | Lanterns | {
+	"water", "flowing_water", "lava", "flowing_lava", "ladder", "trapdoor", "torch",
+	"fence_gate", "standing_sign", "wall_sign", "lever", "scaffolding",
 }
-lightLevels = {
-	"sea_lantern": 15,
-	"glowstone": 15,
-	"lantern": 15,
-	"shroomlight": 15,
-	"torch": 14,
-	"soul_lantern": 10,
-	"soul_torch": 10,
-}
+lightLevels = {name: info["light"] for name, info in BlockRegistry.items() if "light" in info}
+
+
+def lightLevel(name, states):
+	level = lightLevels.get(name, 0)
+	if not level or not states:
+		return level
+	props = dict(states)
+	if props.get("extinguished") or props.get("dead_bit") or props.get("lit") is False:
+		return 0
+	if name == "sea_pickle":
+		return 6 + 3 * props.get("cluster_count", 0)
+	return level * (1 + props.get("candles", 0))
 
 
 def checkPos(p):
@@ -63,9 +61,12 @@ def hasSupport(blocks, pos):
 	name = blocks.get(pos, ("air",))[0]
 	return (
 		name not in invalidFloors
-		and name not in ("air", "torch", "soul_torch", "structure_void")
+		and name not in ("air", "structure_void")
 		and not (
-			name.endswith(("_fence", "_wall", "_pane", "_door", "_trapdoor", "_carpet", "_fence_gate"))
+			name.endswith((
+				"_fence", "_wall", "_pane", "_door", "_trapdoor", "_carpet", "_fence_gate",
+				"_bars", "_chain", "_torch", "_sign", "_button", "_rod",
+			))
 			or name.startswith("light_block")
 		)
 	)
@@ -137,9 +138,12 @@ def blockLightAt(blocks, start):
 		(x, y, z), d = todo.popleft()
 		if 15 - d <= best:
 			break
-		name = blocks.get((x, y, z), ("air",))[0]
-		best = max(best, lightLevels.get(name, 0) - d)
-		if name not in FlowerColors and name != "air" and "glass" not in name and name != "iron_bars":
+		name, states = blocks.get((x, y, z), ("air", ()))
+		best = max(best, lightLevel(name, states) - d)
+		if (
+			name not in FlowerColors and name != "air" and "glass" not in name
+			and not name.endswith(("_bars", "_chain", "_grate"))
+		):
 			continue
 		for pos in (
 			(x + 1, y, z),
@@ -246,7 +250,11 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 	survey = plan.get("survey_summary", {})
 	names = Counter(m for m, states in blocks.values())
 	foliage = sum(n for key, n in names.items() if key.endswith("_leaves"))
-	unknown = sorted(names.keys() - PreviewColors.keys())
+	unknown = sorted(names.keys() - BlockRegistry.keys())
+	special = {
+		key: BlockRegistry[key]["usage"]
+		for key in sorted(names) if "usage" in BlockRegistry.get(key, {})
+	}
 	warnings = []
 	for flag, value in (
 		("unsafe_spawn", not good),
@@ -258,6 +266,7 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 		("tree_review", survey.get("tree_review")),
 		("component_conflict", evidence.get("conflict")),
 		("unlisted", unknown),
+		("special_blocks", special),
 	):
 		if value:
 			warnings.append(flag)
@@ -280,6 +289,7 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 		"block_types": len(names),
 		"leaf_blocks": foliage,
 		"unlisted_blocks": unknown,
+		"special_blocks": special,
 		"assumptions": len(plan.get("inference_notes", [])),
 	}
 

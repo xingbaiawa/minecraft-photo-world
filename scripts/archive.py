@@ -65,6 +65,10 @@ def readNBTValue(f, t, depth=0):
 		return readNumber(f, "?hiqfd"[t - 1])
 	if t == 8:
 		return readString(f)
+	if t == 9:
+		kind, count = struct.unpack("<Bi", readBytes(f, 5))
+		Check(kind == 3 and 0 <= count <= 1024, "需要整数列表")
+		return list(struct.unpack(f"<{count}i", readBytes(f, count * 4)))
 	if t == 10:
 		obj = {}
 		while True:
@@ -104,12 +108,21 @@ def decodeSubChunk(data, sy):
 		obj = readNBTValue(f, 10)
 		palette.append(blockState(obj["name"], tuple(sorted(obj.get("states", {}).items()))))
 	mask = (1 << bits) - 1
-	for i in range(4096):
-		idx = (words[i // per] >> (i % per * bits)) & mask
-		Check(idx < count, "调色板索引越界")
-		block = palette[idx]
-		if block[0] != "air":
-			yield i, block
+	skipAir = palette[0][0] == "air"
+	for start, word in enumerate(words):
+		if not word and skipAir:
+			continue
+		start *= per
+		for i in range(start, min(4096, start + per)):
+			idx = word & mask
+			if idx >= count:
+				raise ValueError("调色板索引越界")
+			block = palette[idx]
+			if block[0] != "air":
+				yield i, block
+			word >>= bits
+			if not word and skipAir:
+				break
 
 
 def ReadMCWorld(path):

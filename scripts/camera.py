@@ -9,10 +9,12 @@ if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from archive import ReadMCWorld
+from camera_scene import BlockVolume
 from materials import FlowerColors
 from plan_io import Check, ReadJSON
 from preview import PreviewColors, WritePNG
-from texture import HitThinBlock, SampleTexture
+from registry import IsHalfSlab, Lanterns
+from texture import HitBoxes, NewConnectionLookup, SampleTexture, ShapeBoxes
 
 
 def NewRayTracer(blocks, config):
@@ -31,6 +33,18 @@ def NewRayTracer(blocks, config):
 	Check(0 < far <= 2048, "视距超出范围")
 	Check(all(math.isfinite(a) for a in (X, Y, Z, sy, cy, sp, cp)), "相机参数包含非有限值")
 	ox, oy, oz = map(math.floor, eye)
+	dense = isinstance(blocks, BlockVolume)
+	if dense:
+		lowX, lowY, lowZ = blocks.low
+		highX, highY, highZ = blocks.high
+		width, layer = blocks.width, blocks.layer
+		cells, palette = blocks.cells, blocks.palette
+		origin = ox - lowX + (oy - lowY) * layer + (oz - lowZ) * width
+		inside = lowX <= ox <= highX and lowY <= oy <= highY and lowZ <= oz <= highZ
+	else:
+		origin = width = layer = 0
+	getBlock = blocks.get
+	getConnections = NewConnectionLookup(blocks)
 
 	def trace(px, py, layers=None):
 		v = (py - h * 0.5) / focal
@@ -48,27 +62,48 @@ def NewRayTracer(blocks, config):
 		tx = (x + 1 - X if i > 0 else X - x) * a
 		ty = (y + 1 - Y if j > 0 else Y - y) * b
 		tz = (z + 1 - Z if k > 0 else Z - z) * c
+		idx, stepY, stepZ = origin, layer * j, width * k
+		if dense:
+			endX = highX + 1 if i > 0 else lowX - 1
+			endY = highY + 1 if j > 0 else lowY - 1
+			endZ = highZ + 1 if k > 0 else lowZ - 1
+		inBounds = dense and inside
 		while True:
 			if tx < ty and tx < tz:
 				t = tx
 				tx += a
 				x += i
+				idx += i
 				light = 0.69
 			elif ty < tz:
 				t = ty
 				ty += b
 				y += j
+				idx += stepY
 				light = 1 if j < 0 else 0.58
 			else:
 				t = tz
 				tz += c
 				z += k
+				idx += stepZ
 				light = 0.84
 			if t > far:
 				return None
-			block = blocks.get((x, y, z))
-			if not block:
-				continue
+			if dense:
+				if x == endX or y == endY or z == endZ:
+					return None
+				if not inBounds:
+					if not (lowX <= x <= highX and lowY <= y <= highY and lowZ <= z <= highZ):
+						continue
+					inBounds = True
+				key = cells[idx]
+				if not key:
+					continue
+				block = palette[key]
+			else:
+				block = getBlock((x, y, z))
+				if not block:
+					continue
 			m, props = block
 			if m in ("barrier", "structure_void") or m.startswith("light_block"):
 				continue
@@ -95,8 +130,15 @@ def NewRayTracer(blocks, config):
 				if not hits:
 					continue
 				t = min(hits)
-			elif m == "iron_bars" or m.endswith(("_pane", "_fence")):
-				result = HitThinBlock(blocks, (x, y, z), m, eye, (dx, dy, dz), t, min(tx, ty, tz))
+			elif m.endswith(("_bars", "_pane", "_fence")):
+				boxes = getConnections((x, y, z), m)
+				result = HitBoxes((x, y, z), boxes, eye, (dx, dy, dz), t, min(tx, ty, tz))
+				if not result:
+					continue
+				t, light = result
+			elif m in Lanterns or m == "ladder" or m.endswith(("_chain", "_wall", "trapdoor")):
+				boxes = ShapeBoxes(m, props)
+				result = HitBoxes((x, y, z), boxes, eye, (dx, dy, dz), t, min(tx, ty, tz))
 				if not result:
 					continue
 				t, light = result
@@ -125,7 +167,7 @@ def NewRayTracer(blocks, config):
 						continue
 					t = hit
 					light = 1
-			elif m.endswith("_slab") and not m.endswith("_double_slab"):
+			elif IsHalfSlab(m):
 				top = ("minecraft:vertical_half", "top") in props
 				if (Y + dy * t - y >= 0.5) != top:
 					hit = (y + 0.5 - Y) / dy if dy else -1
@@ -180,24 +222,28 @@ def RenderCamera(blocks, config, target, colors=None):
 	def pixelAt(px, py):
 		if not detailed:
 			return shade(trace(px, py), py)
-		value = [0.0, 0.0, 0.0]
+		red = green = blue = 0.0
 		weight = 1.0
 
 		def blend(m, props, pos, hit, light, t):
-			nonlocal weight
+			nonlocal weight, red, green, blue
 			if m in FlowerColors and hit[1] - pos[1] < 0.44:
 				m = "grass_block"
 			rgb, alpha = SampleTexture(m, props, pos, hit, light, palette)
 			if not alpha:
 				return False
 			haze = min(0.33, t * 0.0007)
-			for i in range(3):
-				value[i] += alpha * weight * (sky[i] * haze + rgb[i] * (1 - haze))
+			scale = alpha * weight
+			red += scale * (sky[0] * haze + rgb[0] * (1 - haze))
+			green += scale * (sky[1] * haze + rgb[1] * (1 - haze))
+			blue += scale * (sky[2] * haze + rgb[2] * (1 - haze))
 			weight *= 1 - alpha
 			return weight < 0.012
 
 		trace(px, py, blend)
-		return bytes(round(value[i] + weight * sky[i]) for i in range(3))
+		if weight == 1:
+			return sky
+		return round(red + weight * sky[0]), round(green + weight * sky[1]), round(blue + weight * sky[2])
 
 	offsets = [((a + 0.5) / ss, (b + 0.5) / ss) for a in range(ss) for b in range(ss)]
 	for row in range(h):
@@ -234,7 +280,7 @@ def alignBlocks(blocks, cfg):
 
 	def mapState(item):
 		name, states = item
-		if flip and name.endswith("_log") and "pillar_axis" in dict(states):
+		if flip and "pillar_axis" in dict(states):
 			props = dict(states)
 			props["pillar_axis"] = {"x": "z", "z": "x", "y": "y"}[props["pillar_axis"]]
 			return name, tuple(sorted(props.items()))

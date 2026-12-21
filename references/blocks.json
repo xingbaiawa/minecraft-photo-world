@@ -34,7 +34,11 @@
       "deepslate_tiles"
     ],
     "inspect": "比较长砖长宽比和错缝周期，辨认面内纹理与实际格边。",
-    "compare": "砖块、石砖与深板岩瓦，砖纹不能直接当作格距。"
+    "compare": "砖块、石砖与深板岩瓦，砖纹不能直接当作格距。",
+    "suffix": [
+      "_bricks",
+      "_tiles"
+    ]
   },
   {
     "family": "半砖",
@@ -148,7 +152,12 @@
       "glowstone"
     ],
     "inspect": "看底座、悬挂点、顶环与发光区域的形状。",
-    "compare": "灯笼、灵魂灯、海晶灯和荧石。灯笼注明 @standing 或 @hanging。"
+    "compare": "灯笼、灵魂灯、海晶灯和荧石。灯笼注明 @standing 或 @hanging。",
+    "suffix": [
+      "_copper_lantern",
+      "copper_lantern",
+      "_froglight"
+    ]
   },
   {
     "family": "贴附构件",
@@ -181,7 +190,11 @@
       "netherite_block"
     ],
     "inspect": "检查边框、铆钉、拼板周期与锈斑是否跨格。",
-    "compare": "铁、金、铜、下界合金与染色建材。相同外观无法单凭画面判断是否涂蜡。"
+    "compare": "铁、金、铜、下界合金与染色建材。相同外观无法单凭画面判断是否涂蜡。",
+    "suffix": [
+      "_copper",
+      "_copper_block"
+    ]
   },
   {
     "family": "深色表面",
@@ -195,5 +208,39 @@
     ],
     "inspect": "检查紫色裂纹、深绿叶片层次、规则网格和反光。",
     "compare": "黑曜石、黑石、干海带块、暗海晶石、煤块和黑色混凝土。避开纯黑阴影。"
+  },
+  {
+    "family": "栏杆与格栅",
+    "suffix": [
+      "_bars",
+      "_grate",
+      "_chain"
+    ],
+    "inspect": "核对薄片和整格的进深、孔洞大小、横杆连接与吊索轴向。",
+    "compare": "铁栏杆、铜栏杆、铜格栅与锁链。按明处纹理和斑驳核对氧化程度。"
+  },
+  {
+    "family": "铜灯泡",
+    "suffix": [
+      "_bulb"
+    ],
+    "inspect": "查找中心灯芯、外围铜框以及点亮范围。",
+    "compare": "铜灯泡、红石灯与整面发光块。核对 lit 状态，单凭发亮无法推知供电。"
+  },
+  {
+    "family": "储物构件",
+    "names": [
+      "chest",
+      "trapped_chest",
+      "barrel",
+      "bookshelf",
+      "chiseled_bookshelf"
+    ],
+    "suffix": [
+      "_shelf",
+      "_chest"
+    ],
+    "inspect": "查找横隔、锁扣、桶盖、开口方向和相邻格分界。",
+    "compare": "置物架、书架、木桶、箱子。核对朝向，单独记录可见陈设。"
   }
 ]

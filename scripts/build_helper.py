@@ -12,7 +12,7 @@ def BlockPos(v):
 
 
 def AddPos(a, b):
-	return tuple(i + j for i, j in zip(a, b))
+	return a[0] + b[0], a[1] + b[1], a[2] + b[2]
 
 
 def drawRoundPart(p, kind, center, setBlock):
@@ -77,9 +77,16 @@ def drawRoof(p, kind, xs, ys, zs, setBlock):
 
 
 def drawBox(p, lo, hi, xs, ys, zs, setBlock):
-	for pos in product(xs, ys, zs):
-		if not p.get("hollow") or any(v in (lo[i], hi[i]) for i, v in enumerate(pos)):
+	if not p.get("hollow") or min(len(xs), len(ys), len(zs)) <= 2:
+		for pos in product(xs, ys, zs):
 			setBlock(pos)
+		return
+	# 保持落块顺序。内层行只需绘制两个端点。
+	for x in xs:
+		for y in ys:
+			edge = x in (lo[0], hi[0]) or y in (lo[1], hi[1])
+			for z in zs if edge else (lo[2], hi[2]):
+				setBlock((x, y, z))
 
 
 def drawLine(a, c, sizes, setBlock):

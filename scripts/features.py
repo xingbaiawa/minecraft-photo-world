@@ -4,7 +4,7 @@ from math import floor, hypot
 
 from plan_io import Check, IsNumberList
 
-FeatureTypes = {"facade", "ridge_roof", "terrain", "road"}
+FeatureTypes = {"facade", "ridge_roof", "terrain", "road", "pattern"}
 
 
 def rangeInt(n, lo, hi):
@@ -19,6 +19,35 @@ def gridPos(p, n=3):
 
 def blockBox(a, b, m):
 	return {"from": list(a), "to": list(b), "block": m}
+
+
+def buildPattern(p):
+	"""原点取从正面看到的左上角，行从上到下，列从左到右。"""
+	x, y, z = gridPos(p["origin"])
+	front = p["front"]
+	directions = {"north": (1, 0), "south": (-1, 0), "west": (0, -1), "east": (0, 1)}
+	Check(front in directions, "图案朝向无效")
+	dx, dz = directions[front]
+	rows, keys = p["rows"], p["legend"]
+	Check(isinstance(rows, list) and 1 <= len(rows) <= 384, "图案高度无效")
+	Check(isinstance(rows[0], str) and 1 <= len(rows[0]) <= 4096, "图案宽度无效")
+	Check(isinstance(keys, dict) and all(isinstance(k, str) and len(k) == 1 for k in keys), "图例键应为单个字符")
+	for i, row in enumerate(rows):
+		Check(isinstance(row, str) and len(row) == len(rows[0]), "图案各行长度应相同")
+		j = 0
+		while j < len(row):
+			ch = row[j]
+			if ch == " " and ch not in keys:
+				j += 1
+				continue
+			Check(ch in keys, f"图案缺少字符 {ch!r} 的材质")
+			end = j
+			while end + 1 < len(row) and row[end + 1] == ch:
+				end += 1
+			a = x + j * dx, y - i, z + j * dz
+			b = x + end * dx, y - i, z + end * dz
+			yield blockBox(a, b, keys[ch])
+			j = end + 1
 
 
 def buildFacade(p):
@@ -241,6 +270,7 @@ def buildRoad(p):
 def ExpandFeature(part):
 	return {
 		"facade": buildFacade,
+		"pattern": buildPattern,
 		"ridge_roof": buildRidgeRoof,
 		"terrain": buildTerrain,
 		"road": buildRoad,

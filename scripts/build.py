@@ -17,6 +17,7 @@ from inspect_world import VerifyWorld
 from plan_io import Check, ReadJSON, WriteJSON
 from preview import RenderViews
 from quality import CheckQuality, FindUnreachable, ResolveSpawn, ValidateQuality
+from registry import GameVersion, NetworkVersion
 from site_scale import CheckSiteSize
 
 
@@ -27,8 +28,9 @@ def CheckWalkPath(blocks, plan):
 	return start
 
 
-def BuildWorld(source, folder, force=False, checkSize=False):
+def BuildWorld(source, folder, force=False, checkSize=False, workers=0):
 	"""BuildWorld 校验方案后生成世界、预览图和构建报告。"""
+	Check(type(workers) is int and 0 <= workers <= 8, "预览进程数应在 0 到 8 之间")
 	plan = ReadJSON(source)
 	planting = []
 	groups = {}
@@ -48,8 +50,13 @@ def BuildWorld(source, folder, force=False, checkSize=False):
 		for key, result in checks:
 			print(key, result)
 		return
-	spawn = CheckWalkPath(blocks, plan)
+	spawn = ResolveSpawn(blocks, plan)
 	quality = CheckQuality(blocks, plan, spawn)
+	# 免跳可达的目标自然也允许跳跃，只补查剩余目标。
+	missed = quality["no_jump"]["missed"]
+	if missed:
+		missed = FindUnreachable(blocks, spawn, missed, False)
+		Check(not missed, f"无法到达房间检查点 {missed}")
 	ValidateQuality(plan, quality)
 	name = re.sub(r'[\x00-\x1f<>:"/\\|?*@~]', "_", plan["name"]).strip(" .")[:54]
 	Check(name, "世界名称为空")
@@ -59,6 +66,8 @@ def BuildWorld(source, folder, force=False, checkSize=False):
 	out = folder / (title + ".mcworld")
 	report = {
 		"name": title,
+		"game_version": GameVersion,
+		"network_version": NetworkVersion,
 		"bounds": bounds,
 		"spawn": spawn,
 		"blocks": len(blocks),
@@ -87,11 +96,9 @@ def BuildWorld(source, folder, force=False, checkSize=False):
 		quality["archive"] = {"verified_batches": records, "decoded": len(blocks) <= 1000000}
 		RenderViews(Path(d), name, blocks, bounds, plan)
 		if plan.get("previews"):
-			from camera import RenderCamera
+			from camera_batch import RenderCameras
 
-			for i, cam in enumerate(plan["previews"], 1):
-				Check("alignment" not in cam, "预览相机应使用模型坐标")
-				RenderCamera(blocks, cam, Path(d) / (name + f".view-{i:02d}.png"), plan.get("colors"))
+			RenderCameras(Path(d), name, blocks, bounds, plan, workers)
 		WriteJSON(Path(d) / (name + ".report.json"), report)
 		files = list(Path(d).iterdir())
 		for f in files:
@@ -102,6 +109,8 @@ def BuildWorld(source, folder, force=False, checkSize=False):
 			f.replace(folder / f.name)
 	print(
 		out,
+		"基岩版",
+		GameVersion,
 		len(blocks),
 		"个方块校验通过，验收状态",
 		quality["status"],
@@ -128,11 +137,12 @@ def main():
 	parser.add_argument("plan")
 	parser.add_argument("folder", nargs="?")
 	parser.add_argument("--check-size", action="store_true", help="只检查方案占地，不写出存档")
+	parser.add_argument("--workers", type=int, default=0, help="预览进程数，0 自动，1 串行，最多 8")
 	parser.add_argument("--force", action="store_true")
 	args = parser.parse_args()
 	if args.check_size == bool(args.folder):
 		parser.error("指定输出目录或 --check-size，二者选一")
-	BuildWorld(args.plan, args.folder, args.force, args.check_size)
+	BuildWorld(args.plan, args.folder, args.force, args.check_size, args.workers)
 
 
 if __name__ == "__main__":

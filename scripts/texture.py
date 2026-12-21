@@ -4,6 +4,7 @@ from functools import lru_cache
 from math import floor
 
 from materials import FlowerColors
+from registry import IsHalfSlab, Lanterns
 
 
 def textureNoise(a, b, c):
@@ -26,22 +27,88 @@ def connectionBoxes(fence, arms):
 	return result
 
 
-def HitThinBlock(blocks, pos, name, eye, ray, t, until):
+def blockConnections(blocks, pos, name):
 	x, y, z = pos
 	fence = name.endswith("_fence")
 
 	def joins(other):
-		if other == "air" or other in FlowerColors or other in ("water", "lava", "ladder", "lantern"):
+		if other in FlowerColors or other in Lanterns or other in ("air", "water", "lava", "ladder"):
 			return False
 		if other.endswith(("_pane", "_fence", "_bars")):
 			return other == name or other.endswith("_pane") and name.endswith("_pane")
-		return not other.endswith(("_leaves", "_slab", "_carpet"))
+		return not IsHalfSlab(other) and not other.endswith(("_leaves", "_carpet"))
 
 	arms = tuple(
 		joins(blocks.get((x + i, y, z + k), ("air",))[0]) for i, k in ((1, 0), (-1, 0), (0, 1), (0, -1))
 	)
+	return connectionBoxes(fence, arms)
+
+
+def NewConnectionLookup(blocks):
+	"""NewConnectionLookup 只在当前镜头内复用相邻连接，避免跨方案残留。"""
+	@lru_cache(8192)
+	def lookup(pos, name):
+		return blockConnections(blocks, pos, name)
+
+	return lookup
+
+
+def edgeBox(direction, depth):
+	if direction == 2:
+		return 0, 0, 1 - depth, 1, 1, 1
+	if direction == 3:
+		return 0, 0, 0, 1, 1, depth
+	if direction == 4:
+		return 1 - depth, 0, 0, 1, 1, 1
+	return 0, 0, 0, depth, 1, 1
+
+
+@lru_cache(2048)
+def ShapeBoxes(name, states):
+	"""ShapeBoxes 按放置状态生成局部碰撞盒，坐标范围为 0 到 1。"""
+	props = dict(states)
+	if name.endswith("_chain"):
+		axis = "xyz".index(props.get("pillar_axis", "y"))
+		box = [0.40625] * 3 + [0.59375] * 3
+		box[axis], box[axis + 3] = 0, 1
+		return (tuple(box),)
+	if name in Lanterns:
+		base = 0.0625 if props.get("hanging") else 0
+		return (
+			(0.1875, base, 0.1875, 0.8125, base + 0.6875, 0.8125),
+			(0.375, base + 0.6875, 0.375, 0.625, 1 if base else 0.875, 0.625),
+		)
+	if name == "ladder":
+		return (edgeBox(props.get("facing_direction", 2), 0.125),)
+	if name.endswith("trapdoor"):
+		if props.get("open_bit"):
+			direction = (5, 4, 3, 2)[props.get("direction", 0)]
+			return (edgeBox(direction, 0.1875),)
+		base = 0.8125 if props.get("upside_down_bit") else 0
+		return ((0, base, 0, 1, base + 0.1875, 1),)
+	boxes = []
+	if props.get("wall_post_bit", True):
+		boxes.append((0.25, 0, 0.25, 0.75, 1, 0.75))
+	for face in ("north", "south", "west", "east"):
+		arm = props.get("wall_connection_type_" + face, "none")
+		if arm == "none":
+			continue
+		height = 1 if arm == "tall" else 0.875
+		a, b = (0, 0.5) if face in ("north", "west") else (0.5, 1)
+		if face in ("north", "south"):
+			boxes.append((0.3125, 0, a, 0.6875, height, b))
+		else:
+			boxes.append((a, 0, 0.3125, b, height, 0.6875))
+	return tuple(boxes)
+
+
+def HitThinBlock(blocks, pos, name, eye, ray, t, until):
+	return HitBoxes(pos, blockConnections(blocks, pos, name), eye, ray, t, until)
+
+
+def HitBoxes(pos, boxes, eye, ray, t, until):
 	best = None
-	for box in connectionBoxes(fence, arms):
+	for box in boxes:
 		near, far, axis = -1e30, until, 0
 		for i in range(3):
 			a = pos[i] + box[i] - eye[i]
@@ -51,10 +118,15 @@ def HitThinBlock(blocks, pos, name, eye, ray, t, until):
 					far = -1e30
 					break
 				continue
-			lo, hi = sorted((a / ray[i], b / ray[i]))
+			lo, hi = a / ray[i], b / ray[i]
+			if lo > hi:
+				lo, hi = hi, lo
 			if lo > near:
 				near, axis = lo, i
-			far = min(far, hi)
+			if hi < far:
+				far = hi
+			if near >= far:
+				break
 		if max(near, t) < far and (best is None or near < best[0]):
 			best = max(near, t), (0.69, 1 if ray[1] < 0 else 0.58, 0.84)[axis]
 	return best
@@ -65,7 +137,8 @@ def SampleTexture(m, props, pos, hit, light, colors):
 	x, y, z = pos
 	face = 0 if light == 0.69 else 2 if light == 0.84 else 1
 	a, b = (2, 1) if face == 0 else (0, 1) if face == 2 else (0, 2)
-	u, v = (max(0, min(15, floor((hit[i] - pos[i]) * 16))) for i in (a, b))
+	u = max(0, min(15, floor((hit[a] - pos[a]) * 16)))
+	v = max(0, min(15, floor((hit[b] - pos[b]) * 16)))
 	seed = x * 71 + y * 251 + z * 359
 	grain = textureNoise(u, v, seed)
 	alpha = 1.0
@@ -96,7 +169,7 @@ def SampleTexture(m, props, pos, hit, light, colors):
 			level *= 1.36 if ring % 3 > 1 else 1.04
 		else:
 			level *= 0.69 + 0.46 * textureNoise(v if axis == a else u, 0, seed) + 0.13 * grain
-	elif m.endswith("_planks") or m in ("stone_bricks", "brick_block", "cracked_stone_bricks"):
+	elif m == "brick_block" or m.endswith(("_planks", "_bricks", "_tiles")):
 		pitch = 4 if m.endswith("_planks") else 8
 		if v % pitch == 0 or (u + 8 * (v // pitch % 2)) % 16 == 0:
 			level *= 0.73
@@ -109,6 +182,24 @@ def SampleTexture(m, props, pos, hit, light, colors):
 			rgb = ((135, 61, 41), (97, 124, 88), (197, 147, 65), (63, 91, 120))[
 				int(textureNoise(u // 2, v // 8, seed) * 3.99)
 			]
-	elif m in ("sea_lantern", "glowstone", "lantern"):
+	elif m.endswith("_grate"):
+		if u % 4 not in (0, 1) and v % 4 not in (0, 1):
+			return rgb, 0.0
+		level *= 0.78 if u % 4 == 1 or v % 4 == 1 else 1
+	elif m in Lanterns:
+		base = 1 if ("hanging", True) in props else 0
+		if face != 1 and base + 1 < v < base + 10 and 3 < u < 12:
+			rgb = (101, 241, 249) if m == "soul_lantern" else (255, 199, 99)
+			level = 1.07
+		else:
+			level *= 0.68
+	elif m == "ladder" and face != 1:
+		if not (2 <= u <= 3 or 12 <= u <= 13 or 2 < u < 13 and v % 4 < 2):
+			return rgb, 0.0
+	elif m in ("sea_lantern", "glowstone") or m.endswith("_froglight"):
 		level = 1.09
-	return tuple(min(255, n * level) for n in rgb), alpha
+	elif m.endswith("_bulb") and ("lit", True) in props and 2 < u < 13 and 2 < v < 13:
+		rgb = (255, 188, 98)
+		level = 1.09
+	r, g, b = rgb
+	return (min(255, r * level), min(255, g * level), min(255, b * level)), alpha

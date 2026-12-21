@@ -13,15 +13,22 @@ from statistics import median
 if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from build_task import ResolveMaterial
 from evidence import CollectEvidence, CompareEvidence, EvidenceSummary
 from features import FeatureTypes
 from fuse import PixelError
+from lighting import ReviewLighting
+from materials import ParseBlock
 from measure import NewPlaneMap
 from plan_io import Check, IsNumberList, ReadJSON, WriteJSON
-from preview import PreviewColors
+from registry import BlockRegistry, IsHalfSlab
 from site_scale import LayoutSite
 
+visibleStates = {
+	"weirdo_direction", "upside_down_bit", "pillar_axis", "facing_direction", "direction",
+	"minecraft:cardinal_direction", "minecraft:facing_direction", "minecraft:block_face",
+	"open_bit", "door_hinge_bit", "upper_block_bit", "head_piece_bit", "hanging",
+	"liquid_depth", "lit", "torch_facing_direction", "rail_direction", "ground_sign_direction",
+}
 materialCues = {
 	"shape",
 	"joint",
@@ -46,52 +53,24 @@ def hasText(value):
 
 def parseCandidate(spec):
 	"""拆出方块名和显式状态，缺失的朝向或半格信息单独标记。"""
-	Check(
-		isinstance(spec, str) or (isinstance(spec, dict) and hasText(spec.get("name"))),
-		"需要方块简写或调色板对象",
-	)
-	if isinstance(spec, str):
-		Check(not spec.endswith(("@", ":")), "方块简写不完整")
-	name, pairs = ResolveMaterial("item", {"item": spec})
+	out = ParseBlock(spec, explicit=True)
+	name = out["name"]
 	Check(name != "air", "空洞应在几何方案中标明")
-	states = dict(pairs)
-	out = {"name": name}
-	if states:
-		out["states"] = states
-	mode = spec.partition("@")[2] if isinstance(spec, str) else None
-	needed = {}
-	if name.endswith("_stairs"):
-		needed = {"weirdo_direction": range(4), "upside_down_bit": (True, False)}
-		if mode is not None and ":" not in mode:
-			states.pop("upside_down_bit")
-	elif name.endswith("_slab") and not name.endswith("_double_slab"):
-		needed = {"minecraft:vertical_half": ("top", "bottom")}
-	elif name.endswith("_log") or name in ("bone_block", "quartz_pillar"):
-		needed = {"pillar_axis": ("x", "y", "z")}
-	elif name == "ladder":
-		needed = {"facing_direction": range(2, 6)}
-	elif name in ("lantern", "soul_lantern"):
-		needed = {"hanging": (True, False)}
-	elif name in ("lava", "water", "flowing_lava", "flowing_water"):
-		needed = {"liquid_depth": range(16)}
-	elif name.endswith("trapdoor"):
-		needed = {"direction": range(4), "open_bit": (True, False), "upside_down_bit": (True, False)}
-	elif name.endswith("_wall"):
-		needed = {
-			"wall_connection_type_" + face: ("none", "short", "tall")
-			for face in ("north", "south", "west", "east")
-		}
-		needed["wall_post_bit"] = (True, False)
-	for key, allowed in needed.items():
-		if key in states:
-			v = states[key]
-			Check(type(v) is type(allowed[0]) and v in allowed, f"方块状态 {name}.{key} 无效")
-	# 默认建造状态不能作为图中已确认的状态。
-	if needed and (mode == "" or not needed.keys() <= states.keys()):
+	states = out.get("states", {})
+	if name == "ladder" and "facing_direction" in states:
+		Check(states["facing_direction"] in range(2, 6), "梯子需朝向水平面")
+	# 轴向、连接与开合会影响外观，建造默认值不能作为观测证据。
+	fields = BlockRegistry[name].get("states", {})
+	needed = visibleStates.intersection(fields)
+	if IsHalfSlab(name):
+		needed.add("minecraft:vertical_half")
+	if name in ("smooth_quartz", "quartz_block"):
+		needed.discard("pillar_axis")
+	if "wall_post_bit" in fields:
+		needed.update(fields)
+	if not needed.issubset(states):
 		return out, "missing_state"
-	if name not in PreviewColors:
-		return out, "unlisted"
-	return out, None
+	return ParseBlock(out), None
 
 
 def selectMaterial(votes):
@@ -142,6 +121,7 @@ def materialHints(item):
 
 def identifyBlock(item, groups):
 	rows = []
+	blocks = []
 	names = defaultdict(list)
 	states = defaultdict(list)
 	Check(item.get("observations"), "每种表面材质都需要观测记录")
@@ -156,20 +136,27 @@ def identifyBlock(item, groups):
 		block, reason = parseCandidate(obs["block"]) if obs.get("block") is not None else (None, "unknown")
 		for alt in obs.get("alternatives", []):
 			parseCandidate(alt)
-		rank = confidenceRank[confidence]
 		if block and not set(cues) - {"color", "lighting"}:
 			reason = "color_only"
-		elif block and not rank:
+		elif block and confidence == "low":
 			reason = "weak"
-		if reason in (None, "missing_state") and block["name"] in PreviewColors:
+		blocks.append(block)
+		rows.append(dict(obs, group=group, excluded=reason))
+
+	review, conflict = ReviewLighting(rows, blocks)
+	for row, block in zip(rows, blocks):
+		group, reason = row["group"], row["excluded"]
+		rank = confidenceRank[row.get("vote_confidence", row["confidence"])]
+		if reason in (None, "missing_state"):
 			names[group].append((rank, block["name"]))
 		if not reason:
 			states[group].append((rank, json.dumps(block, sort_keys=True)))
-		rows.append(dict(obs, group=group, excluded=reason))
 
 	identity = selectMaterial(names)
 	result = selectMaterial(states)
 	result.update(identity=identity, observations=rows)
+	if conflict:
+		identity.update(status="conflict", selected=None)
 	selected = json.loads(result["selected"]) if result["selected"] else None
 	if identity["status"] == "conflict" or (selected and identity["selected"] != selected["name"]):
 		result["status"] = "conflict"
@@ -180,6 +167,11 @@ def identifyBlock(item, groups):
 		selected, problem = parseCandidate(fallback["block"])
 		Check(problem != "missing_state", "近似材质应明确方块状态")
 		result["assumption"] = fallback["reason"]
+	if review or (
+		result["status"] in ("uncertain", "conflict")
+		and any(row.get("light") not in (None, "lit") for row in rows)
+	):
+		result["light_review"] = True
 	result["selected"] = selected
 	return result
 
@@ -206,7 +198,7 @@ def measureRun(view, run, surfaces, project):
 			if row.get("block") is None or row["confidence"] == "low" or "shape" not in row["cues"]:
 				return False
 			name = parseCandidate(row["block"])[0]["name"]
-			return name.endswith("_slab") and not name.endswith("_double_slab")
+			return IsHalfSlab(name)
 
 		if axis != "y" or not any(map(isSlab, obs)):
 			return {"reason": "unverified_slab_height"}
@@ -401,9 +393,12 @@ def SurveyViews(data):
 		k
 		for k, v in surfaces.items()
 		if v["status"] in ("uncertain", "conflict")
+		or v.get("light_review")
 		or any(d["dissent"] or d["conflicting_groups"] for d in (v, v["identity"]))
 	]
 	result = {"surfaces": surfaces, "review": review, "scales": scales}
+	if any("light" in row for v in surfaces.values() for row in v["observations"]):
+		result["light_review"] = [k for k, v in surfaces.items() if v.get("light_review")]
 	if "components" in data:
 		result["components"] = CollectEvidence(data["components"], groups)
 	if "site" in data:
@@ -452,6 +447,8 @@ def BindTemplate(template, report):
 	plan["survey_summary"] = {
 		k: len(report.get(k, [])) for k in ("surfaces", "review", "trees", "tree_review")
 	}
+	if "light_review" in report:
+		plan["survey_summary"]["light_review"] = len(report["light_review"])
 	if "components" in report:
 		plan["evidence_summary"] = EvidenceSummary(report["components"])
 	if site:
@@ -509,6 +506,12 @@ def BindTemplate(template, report):
 			fill = part["grade"]["fill"]
 			if isinstance(fill, str) and fill.startswith("$"):
 				used.add(fill)
+		if kind == "pattern":
+			legend = part.get("legend")
+			Check(isinstance(legend, dict), "图案需要 legend 材质表")
+			for key in legend.values():
+				if isinstance(key, str) and key.startswith("$"):
+					used.add(key)
 		if kind in FeatureTypes:
 			for field in (
 				"frame",
@@ -623,6 +626,8 @@ def main():
 		print("构件", EvidenceSummary(report["components"]))
 	WriteJSON(args.output, report)
 	print(len(report["surfaces"]), "种材质，待复核", ", ".join(report["review"]) or "无")
+	if report.get("light_review"):
+		print("光照待复核", ", ".join(report["light_review"]))
 	if "site" in report:
 		site = report["site"]
 		print(

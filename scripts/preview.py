@@ -1,87 +1,12 @@
 """生成各立面、楼层切片和等轴测预览。"""
 
 import zlib
+from functools import lru_cache
 from struct import pack
 
 from materials import BlockColors
 
-PreviewColors = {
-	"air": "ffffff",
-	"stone": "858581",
-	"stone_bricks": "82817d",
-	"cobblestone": "696964",
-	"brick_block": "ae5945",
-	"white_concrete": "e7e6dd",
-	"oak_planks": "c29962",
-	"spruce_planks": "825333",
-	"dark_oak_planks": "503522",
-	"glass": "8fcadd",
-	"glass_pane": "94cbdb",
-	"bookshelf": "a27447",
-	"glowstone": "ffd16b",
-	"sea_lantern": "dcfff4",
-	"deepslate_tiles": "373640",
-	"blackstone": "28242c",
-	"red_terracotta": "a34632",
-	"sandstone": "e2cd94",
-	"gold_block": "efc438",
-	"dirt": "896143",
-	"polished_andesite": "939496",
-	"iron_block": "c9ced1",
-	"obsidian": "251f32",
-	"grass_block": "729349",
-	"red_wool": "b13228",
-	"white_wool": "efefeb",
-	"blue_wool": "384d99",
-	"oak_stairs": "b3874c",
-	"spruce_stairs": "775134",
-	"stone_brick_stairs": "777675",
-	"dark_oak_stairs": "51351f",
-	"oak_log": "735237",
-	"spruce_log": "493427",
-	"light_blue_stained_glass": "69b5d3",
-}
-for k, v in zip(
-	[
-		"white",
-		"orange",
-		"magenta",
-		"light_blue",
-		"yellow",
-		"lime",
-		"pink",
-		"gray",
-		"light_gray",
-		"cyan",
-		"purple",
-		"blue",
-		"brown",
-		"green",
-		"red",
-		"black",
-	],
-	[
-		"e7e6dd",
-		"df710b",
-		"af32a4",
-		"2894ca",
-		"edb41d",
-		"61a51b",
-		"d76992",
-		"424549",
-		"8b8b85",
-		"167780",
-		"66219b",
-		"31429b",
-		"6a422a",
-		"456225",
-		"a93527",
-		"17171d",
-	],
-):
-	PreviewColors[k + "_concrete"] = v
-
-PreviewColors.update(BlockColors)
+PreviewColors = BlockColors.copy()
 
 
 def WritePNG(path, w, h, data):
@@ -100,55 +25,62 @@ def RenderViews(folder, name, blocks, bounds, plan):
 	colors = {**PreviewColors, **plan.get("colors", {})}
 	(a, b, c), (d, e, f) = bounds
 
-	def drawView(label, w, h, coords):
-		unit = min(24, 1100 / max(w, h))
-		if unit >= 1:
-			unit = int(unit)
-		pixels = {}
-		for x, y, depth, key in coords:
-			p = (int(x * unit), int(y * unit))
-			if p not in pixels or depth < pixels[p][0]:
-				pixels[p] = depth, key
-		size = max(1, int(unit))
-		if unit >= 1:
-			# 大图缩小，小图按整数倍放大。
-			unit = size
-		else:
-			w, h = int((w - 1) * unit) + 1, int((h - 1) * unit) + 1
-		bg = bytes.fromhex("dae7ed")
-		buf = bytearray()
-		for y in range(h):
-			row = bytearray()
-			for x in range(w):
-				item = pixels.get((x * size, y * size))
-				if not item:
-					row.extend(bg * size)
-					continue
-				dep, key = item
-				col = bytes.fromhex(colors.get(key, "f251bc"))
-				if len(col) != 3:
-					raise ValueError("RGB 颜色应为六位十六进制数")
-				rgb = bytes(int(v * max(0.63, 1 - 0.028 * dep)) for v in col)
-				row.extend(rgb * size)
-			buf.extend((bytes(1) + row) * size)
-		WritePNG(folder / (name + "." + label + ".png"), w * size, h * size, buf)
+	@lru_cache(8192)
+	def pixelColor(key, depth, size):
+		color = bytes.fromhex(colors.get(key, "f251bc"))
+		if len(color) != 3:
+			raise ValueError("RGB 颜色应为六位十六进制数")
+		level = max(0.63, 1 - 0.028 * depth)
+		return bytes(int(v * level) for v in color) * size
 
-	for label, width, projection in [
-		("front", d - a + 1, lambda x, y, z: (x - a, e - y, z - c)),
-		("back", d - a + 1, lambda x, y, z: (d - x, e - y, f - z)),
-		("left", f - c + 1, lambda x, y, z: (f - z, e - y, x - a)),
-		("right", f - c + 1, lambda x, y, z: (z - c, e - y, d - x)),
-	]:
-		drawView(label, width, e - b + 1, ((*projection(*pos), v[0]) for pos, v in blocks.items()))
-	for cut in [e] + plan.get("cuts", []):
+	def drawView(label, width, height, coords):
+		unit = min(24, 1100 / max(width, height))
+		size = max(1, int(unit))
+		if unit < 1:
+			width = int((width - 1) * unit) + 1
+			height = int((height - 1) * unit) + 1
+		# 先按方块投影做深度比较，最后才放大像素。
+		pixels = [None] * (width * height)
+		for x, y, depth, key in coords:
+			if unit < 1:
+				x, y = int(x * unit), int(y * unit)
+			i = y * width + x
+			if pixels[i] is None or depth < pixels[i][0]:
+				pixels[i] = depth, key
+		bg = bytes.fromhex("dae7ed") * size
+		buf = bytearray()
+		for start in range(0, len(pixels), width):
+			row = bytearray(1)
+			for item in pixels[start : start + width]:
+				if item is None:
+					row.extend(bg)
+				else:
+					depth, key = item
+					row.extend(pixelColor(key, min(depth, 14), size))
+			buf.extend(row * size)
+		WritePNG(folder / (name + "." + label + ".png"), width * size, height * size, buf)
+
+	width, height, length = d - a + 1, e - b + 1, f - c + 1
+	drawView("front", width, height, ((x - a, e - y, z - c, v[0]) for (x, y, z), v in blocks.items()))
+	drawView("back", width, height, ((d - x, e - y, f - z, v[0]) for (x, y, z), v in blocks.items()))
+	drawView("left", length, height, ((f - z, e - y, x - a, v[0]) for (x, y, z), v in blocks.items()))
+	drawView("right", length, height, ((z - c, e - y, d - x, v[0]) for (x, y, z), v in blocks.items()))
+	cuts = plan.get("cuts", [])
+	for cut in cuts:
 		if type(cut) != int or not b <= cut <= e:
 			raise ValueError("楼层切片高度无效")
+	for cut in dict.fromkeys([e, *cuts]):
 		drawView(
 			"top" if cut == e else "floor" + str(cut),
-			d - a + 1,
-			f - c + 1,
+			width,
+			length,
 			((x - a, z - c, cut - y, v[0]) for (x, y, z), v in blocks.items() if y <= cut),
 		)
+	drawIsometric(folder / (name + ".iso.png"), blocks, bounds, colors)
+
+
+def drawIsometric(path, blocks, bounds, colors):
+	(a, b, c), (d, e, f) = bounds
 	# 从 (+X, +Y, -Z) 看向建筑，按深度由远到近绘制。
 	u = max(1, min(12, 1200 // (2 * (d - a + f - c + 2) + 4), 1000 // (d - a + f - c + 2 * (e - b) + 6)))
 	w = (2 * (d - a + f - c) + 8) * u
@@ -156,14 +88,19 @@ def RenderViews(folder, name, blocks, bounds, plan):
 	if w * h > 8000000:
 		return
 	canvas = [bytearray(bytes.fromhex("e8f0f4") * w) for _ in range(h)]
+
+	@lru_cache(2048)
+	def faceColors(name):
+		top = bytes.fromhex(colors.get(name, "f251bc"))
+		return top, bytes(int(v * 0.89) for v in top), bytes(int(v * 0.68) for v in top)
+
 	for x, y, z in sorted(blocks, key=lambda p: p[0] + p[1] - p[2]):
 		if (x + 1, y, z) in blocks and (x, y + 1, z) in blocks and (x, y, z - 1) in blocks:
 			continue
-		color = bytes.fromhex(colors.get(blocks[x, y, z][0], "f251bc"))
+		color, left, right = faceColors(blocks[x, y, z][0])
 		X = (4 + 2 * (x - a + z - c)) * u
 		Y = (4 + x - a + f - z + 2 * (e - y)) * u
-		for side, k in ((-1, 0.89), (1, 0.68)):
-			rgb = bytes(int(v * k) for v in color)
+		for side, rgb in ((-1, left), (1, right)):
 			for i in range(2 * u):
 				j = X + i if side == 1 else X - 1 - i
 				q = Y + u - 1 - i // 2
@@ -171,7 +108,7 @@ def RenderViews(folder, name, blocks, bounds, plan):
 					canvas[row][3 * j : 3 * j + 3] = rgb
 				for row in range(Y - u + i // 2, q + 1):
 					canvas[row][3 * j : 3 * j + 3] = color
-	WritePNG(folder / (name + ".iso.png"), w, h, b"".join(bytes(1) + r for r in canvas))
+	WritePNG(path, w, h, b"".join(bytes(1) + r for r in canvas))
 
 
 # 兼容旧方案脚本的导入名。

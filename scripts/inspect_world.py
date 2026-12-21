@@ -4,15 +4,17 @@ import argparse
 import re
 import sys
 import zipfile
+from io import BytesIO
 from pathlib import Path
 from struct import unpack_from
 
 if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from archive import ReadMCWorld, ReadRecords
-from bedrock import EncodeBatches, EncodeManifest, EncodeString
+from archive import ReadMCWorld, ReadRecords, readNBTValue
+from bedrock import EncodeBatches, EncodeManifest
 from plan_io import Check
+from registry import ClientVersion, GameVersion, NetworkVersion
 
 
 def VerifyWorld(path, blocks=None):
@@ -28,10 +30,22 @@ def VerifyWorld(path, blocks=None):
 		)
 		dat = f.read("level.dat")
 		Check(
-			unpack_from("<II", dat) == (10, len(dat) - 8)
-			and EncodeString("LevelName") + EncodeString(title) in dat,
+			len(dat) >= 11 and unpack_from("<II", dat) == (10, len(dat) - 8)
+			and dat[8:11] == b"\x0a\0\0",
 			"level.dat 格式无效",
 		)
+		stream = BytesIO(dat[11:])
+		level = readNBTValue(stream, 10)
+		Check(level.get("LevelName") == title and not stream.read(1), "世界信息无效")
+		if blocks is not None:
+			Check(
+				level.get("NetworkVersion") == NetworkVersion
+				and level.get("InventoryVersion") == GameVersion
+				and level.get("lastOpenedWithVersion") == ClientVersion
+				and level.get("MinimumCompatibleClientVersion") == ClientVersion
+				and level.get("StorageVersion") == 9 and level.get("WorldVersion") == 1,
+				f"存档版本与基岩版 {GameVersion} 不符",
+			)
 		Check(
 			f.read("db/CURRENT") == b"MANIFEST-000000\n"
 			and f.read("db/MANIFEST-000000") == EncodeManifest(),

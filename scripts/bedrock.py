@@ -7,6 +7,8 @@ from collections import defaultdict
 from functools import lru_cache
 from struct import pack
 
+from registry import BlockStates, BlockVersion, ClientVersion, GameVersion, NetworkVersion
+
 
 class nbtLong(int):
 	pass
@@ -70,10 +72,10 @@ def encodeLevelData(title, spawn):
 			"Time": nbtLong(5000),
 			"LastPlayed": nbtLong(time.time()),
 			"baseGameVersion": "*",
-			"NetworkVersion": 819,
-			"InventoryVersion": "1.21.90",
-			"lastOpenedWithVersion": [1, 21, 90, 0, 0],
-			"MinimumCompatibleClientVersion": [1, 21, 90, 0, 0],
+			"NetworkVersion": NetworkVersion,
+			"InventoryVersion": GameVersion,
+			"lastOpenedWithVersion": ClientVersion,
+			"MinimumCompatibleClientVersion": ClientVersion,
 			"NetherScale": 8,
 			"dofiretick": False,
 			"domobspawning": False,
@@ -138,7 +140,8 @@ def EncodeManifest():
 @lru_cache(None)
 def encodePaletteEntry(block):
 	name, states = block
-	return encodeNBT({"name": "minecraft:" + name, "states": dict(states), "version": 18168865})
+	props = BlockStates(name, dict(states))
+	return encodeNBT({"name": "minecraft:" + name, "states": props, "version": BlockVersion})
 
 
 airBlock = ("air", ())
@@ -146,14 +149,14 @@ airBlock = ("air", ())
 
 def encodeSubChunk(sy, cells):
 	palette = {airBlock: 0}
-	indices = [0] * 4096
-	for pos, block in cells.items():
-		indices[pos] = palette.setdefault(block, len(palette))
+	for block in cells.values():
+		palette.setdefault(block, len(palette))
 	bits = next(b for b in (1, 2, 3, 4, 5, 6, 8, 16) if len(palette) <= 1 << b)
 	per = 32 // bits
 	words = [0] * ((4096 + per - 1) // per)
-	for i, idx in enumerate(indices):
-		words[i // per] |= idx << (bits * (i % per))
+	# 空气的索引固定为零，空格不参与装箱。
+	for i, block in cells.items():
+		words[i // per] |= palette[block] << (bits * (i % per))
 	return (
 		pack("<BBbB", 9, 1, sy, bits * 2)
 		+ pack(f"<{len(words)}I", *words)

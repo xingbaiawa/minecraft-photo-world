@@ -1,32 +1,17 @@
 """展开建筑方案，按图元顺序落块并统计分区。"""
 
-import re
-
 from build_helper import AddPos, BlockPos, DrawPart
 from features import ExpandFeature, FeatureTypes
 from materials import NewBlockMixer, ParseBlock
 from plan_io import Check
-from preview import PreviewColors
 from site_scale import MeasureGroups
 from vegetation import PlantTrees
 
 
 def ResolveMaterial(key, palette):
 	v = palette.get(key, key) if isinstance(key, str) else key
-	v = ParseBlock(v) if isinstance(v, str) else v
-	name = v["name"].removeprefix("minecraft:")
-	states = v.get("states", {})
-	Check(
-		re.fullmatch("[a-z0-9_]+", name)
-		and isinstance(states, dict)
-		and all(type(x) in (bool, int, str) for x in states.values()),
-		f"材质 {key} 的名称或状态无效",
-	)
-	Check(
-		name in PreviewColors or (isinstance(key, str) and key in palette),
-		f"未收录方块 {name}，请核对基岩版名称并在 palette 中声明",
-	)
-	return name, tuple(sorted(states.items()))
+	block = ParseBlock(v)
+	return block["name"], tuple(sorted(block.get("states", {}).items()))
 
 
 class buildTask:
@@ -37,9 +22,14 @@ class buildTask:
 		self.targets = targets
 		self.owners = {}
 		self.label = None
+		self.materials = {}
 
 	def resolveBlock(self, key):
-		return ResolveMaterial(key, self.palette)
+		if not isinstance(key, str):
+			return ResolveMaterial(key, self.palette)
+		if key not in self.materials:
+			self.materials[key] = ResolveMaterial(key, self.palette)
+		return self.materials[key]
 
 	def newBlockWriter(self, p):
 		if "mix" in p and "block" in p:
@@ -51,7 +41,8 @@ class buildTask:
 		def setBlock(pos):
 			b = blend(pos) if blend else single
 			x, y, z = pos
-			Check(-64 <= y <= 319 and max(abs(x), abs(z)) < 30000000, f"坐标 {pos} 超出主世界范围")
+			if not (-64 <= y <= 319 and -30000000 < x < 30000000 and -30000000 < z < 30000000):
+				raise ValueError(f"坐标 {pos} 超出主世界范围")
 			if b[0] == "air":
 				blocks.pop(pos, None)
 			else:
@@ -61,7 +52,8 @@ class buildTask:
 					owners[pos] = label
 				else:
 					owners.pop(pos, None)
-			Check(len(blocks) <= 8000000, "非空气方块数量超过 800 万")
+			if len(blocks) > 8000000:
+				raise ValueError("非空气方块数量超过 800 万")
 
 		return setBlock
 
@@ -71,9 +63,10 @@ class buildTask:
 		step = BlockPos(p.get("step", [0, 0, 0]))
 		Check(type(count) is int and 1 <= count <= 10000, "阵列重复次数无效")
 		children = p.get("parts") or [p["part"]]
-		for i in range(count):
+		for _ in range(count):
 			for child in children:
-				self.expandPart(child, AddPos(offset, tuple(i * t for t in step)))
+				self.expandPart(child, offset)
+			offset = AddPos(offset, step)
 
 	def queuePlanting(self, p, offset):
 		kind = p["type"]
@@ -134,5 +127,6 @@ def CompilePlan(plan, vegetationReport=None, groupReport=None):
 		task.owners.clear()
 	if task.planting:
 		task.plant(plan, vegetationReport)
+	Check(len(task.blocks) <= 8000000, "非空气方块数量超过 800 万")
 	Check(task.blocks, "方案内没有非空气方块")
 	return task.blocks

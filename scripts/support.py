@@ -10,7 +10,27 @@ if __name__ == "__main__":
 
 from materials import FlowerColors
 from plan_io import ReadJSON, WriteJSON
+from registry import BlockRegistry, Lanterns
 from vegetation import SoilBlocks
+
+
+doorBlocks = {name for name, info in BlockRegistry.items() if "door_hinge_bit" in info.get("states", {})}
+
+
+def checkDoor(blocks, pos, name, states):
+	"""上下半扇各自保存状态，只校验配对、上下位置和门槛。"""
+	x, y, z = pos
+	upper = dict(states).get("upper_block_bit", False)
+	pair = x, y - 1 if upper else y + 1, z
+	other, props = blocks.get(pair, ("air", ()))
+	if other != name or dict(props).get("upper_block_bit", False) == upper:
+		return pair, "door_pair"
+	if not upper:
+		base = x, y - 1, z
+		below = blocks.get(base, ("air", ()))[0]
+		if below in ("air", "water", "lava", "flowing_water", "flowing_lava") or below in FlowerColors:
+			return base, "door_base"
+	return None
 
 
 def CheckSupport(blocks, limit=20):
@@ -55,8 +75,16 @@ def CheckSupport(blocks, limit=20):
 	missing = []
 	failures = 0
 	for (x, y, z), (name, states) in blocks.items():
+		if name in doorBlocks:
+			issue = checkDoor(blocks, (x, y, z), name, states)
+			if issue:
+				failures += 1
+				if len(missing) < limit:
+					expected, reason = issue
+					missing.append({"pos": [x, y, z], "block": name, "expected": expected, "reason": reason})
+			continue
 		offset = None
-		if name in ("lantern", "soul_lantern"):
+		if name in Lanterns:
 			offset = (0, 1 if dict(states).get("hanging") else -1, 0)
 		elif name == "ladder":
 			offset = {2: (0, 0, 1), 3: (0, 0, -1), 4: (1, 0, 0), 5: (-1, 0, 0)}.get(

@@ -12,6 +12,7 @@ if __name__ == "__main__":
 from archive import ReadMCWorld
 from plan_io import Check, ReadJSON
 from preview import WritePNG
+from registry import IsHalfSlab
 
 
 def blockBounds(blocks):
@@ -19,9 +20,7 @@ def blockBounds(blocks):
 
 
 def isPartialBlock(m):
-	return m.endswith(("_slab", "_stairs", "_wall", "_trapdoor", "_pane", "_carpet")) and not m.endswith(
-		"_double_slab"
-	)
+	return IsHalfSlab(m) or m.endswith(("_stairs", "_wall", "_trapdoor", "_pane", "_carpet"))
 
 
 def worldStats(blocks, selection):

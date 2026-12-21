@@ -17,6 +17,43 @@
 
 [方块知识库](blocks.json)按类提供辨认线索和易混项。survey.py 按候选名称把对应提示写进 visual_checks。结合标注逐一复查。预览色不参与投票。
 
+## 按构件选材
+
+运行 scripts/registry.py 查看用途列表，--role 选择用途，位置参数按英文短名片段筛选。--show 输出精确名称的 states 值域和 default 建造默认值。用途与色样是辅助信息，查不到合适形状时去掉用途条件，按短名或 --all 搜索。
+
+    python3 -I -S -B scripts/registry.py --role 屋面 tuff
+    python3 -I -S -B scripts/registry.py --role 栏杆 copper
+    python3 -I -S -B scripts/registry.py --show oak_shelf
+    python3 -I -S -B scripts/registry.py --all
+
+- 先核对大面的砖缝、板宽、石材颗粒，再拆出基座、压顶、窗套和转角。相同材质优先选同系列的整块、墙、楼梯和半砖。对照近景确认拼缝、残损和局部苔藓。
+- 设备区核对管径、支撑、空隙与挂点。窄吊索可查 chain，通透护栏查 bars，带孔的满格板查 grate，悬挂灯查 lantern。氧化阶段看受光处斑驳与色带。需要保持配色时选有对应形态的涂蜡铜，并将涂蜡记为设计选择。
+- 按房间功能辨认架子、工作台、桶、柜体与灯具，检查开口方向和使用空间。外观推断和可见证据分开记录。复查报告中占比最高的建材，若不同轮廓被同一整块覆盖，回看局部并拆分构件。
+- 默认检索排除标有 usage 的技术、教育和旧版条目。--all 和 --show 可查完整目录。特殊方块可能依赖游戏设置或版本迁移，仅在确有对应需求时使用。空气由几何方案擦除。
+- 版本资料来自 [Mojang 公开清单](https://github.com/Mojang/bedrock-samples/blob/v1.21.130.3/metadata/vanilladata_modules/mojang-blocks.json) 与 [BedrockData 存档状态](https://github.com/pmmp/BedrockData/blob/e9097a1f87cea40354ad59fad43e28fc097d800f/canonical_block_states.nbt)（CC0）。[PrismarineJS minecraft-data](https://github.com/PrismarineJS/minecraft-data/tree/master/data/bedrock/1.21.130)（MIT）提供版本、初始状态与光照参考。共覆盖公开清单 1,307 个名称以及 14 个额外条目，合计 15,845 种状态组合，含空气。用途标签、预览色及部分建造默认值由本工具设置。
+
+## 核对受光和阴影
+
+先找檐口、梁柱或山体等遮挡物，沿同一面追踪穿过明暗交界的纹理和接缝。比较同朝向、同材质的重复构件。方块顶面、侧面和底面受光不同，原木端面、草方块侧面等本身也有不同纹理。换视角后阴影可能仍固定在原处。
+
+- 明暗边界跨过多格和不同材质，且砖纹连续时，把两侧观测放入同一别名。保留各自初判的 block，在 note 写明对应位置。转角遮蔽、檐下暗带和高光不单独铺色。
+- 深色线条沿格缝收口，在受光处仍有独立纹理、接缝或进深时，单列别名。用侧视图核对真实凹槽、格栅和挑檐。玻璃反光、发光块、水面和透光树叶单独看结构。
+- 每条相关观测填写 light。lit 表示受光清楚，shade 表示背光，shadow 表示投影，occlusion 表示墙角或缝隙遮蔽，glare 表示强反光，unknown 表示无法区分。后三类仅留作复核。背光和投影需要能区分方块的纹理、图案、透光或流动特征，最高按 medium 计票。与受光面名称相异的暗部候选不计票。旧标注省略 light 时沿用原规则。
+
+有可靠色样时可从同图、同朝向、同一片光照下取区域中位色。rgb 按红绿蓝三通道填写 0 到 255 的整数。给暗部记录 controls，每对按受光、背光顺序取同材质的两个位置。至少两对互不重复的参照，避开待判断部位、边缘、光源和强反射。原图与未经调色的裁剪共用 group。不同曝光的图片各自校验。无法准确取色时省略色样。
+
+    {"observations":[
+      {"view":"front","at":"立柱中段","block":"white_concrete","light":"lit",
+       "rgb":[220,220,216],"confidence":"high","cues":["joint","texture"],
+       "note":"整格拼缝，表面细密均匀。"},
+      {"view":"front","at":"同柱檐下","block":"light_gray_concrete","light":"shadow",
+       "rgb":[132,132,135],"confidence":"medium","cues":["joint","color"],
+       "controls":[[[200,180,160],[120,108,100]],[[160,140,128],[96,84,80]]],
+       "note":"拼缝穿过檐影，邻近窗框和横梁各取一对色样。"}
+    ]}
+
+脚本按各通道的明暗比中位数估算 corrected，只和同一别名、同组受光样本比较。上例得到 [220,220,216]。light_check.status 为 match 表示色差符合光照变化，不增加票数。different 表示校正后仍明显不同，可靠观测会触发冲突，检查是否要拆分材质。样本不足、曝光截断、参照不一致或色差不明确时查看 light_review，补充其他视角或注明近似依据。校正色仅用于交叉检查，不能写入调色板或据此生成深浅混合方块。
+
 ## 项目标注
 
 第一轮写 surfaces，第二轮给可计数平面补 planes。下例可直接作为 survey.json，示范单张正面图的矩形墙体。像素从左上角起算，所有点使用同一张图的像素系。原图和裁剪共用 group，groups 的键为视图编号，值为拍摄组编号。未列出的视图以自身编号为组。
@@ -50,9 +87,9 @@
     }
 
 - observations 每项记录 view、局部位置 at、具体证据 note、线索 cues、confidence 和候选 block。block 可为短名、含 name 和 states 的对象或 null。alternatives 只列备选，不增加票数。别名由文字、数字、下划线、点或短横线组成。
-- cues 可选 shape、joint、texture、pattern、orientation、attachment、transparency、flow、color、lighting。只有颜色或光照、低置信度 low、未知或未收录的方块不会自动定案。high 表示可区分特征清楚，medium 表示有特征但仍需佐证。这是视觉判断等级。
+- cues 可选 shape、joint、texture、pattern、orientation、attachment、transparency、flow、color、lighting。只有颜色或光照、低置信度 low 或缺少方块名称的观测不会自动定案。无法判断时省略 block。未收录的名称或状态会报错。high 表示可区分特征清楚，medium 表示有特征但仍需佐证。这是视觉判断等级。
 - 同组只计最强证据一次。组内最强证据打平且结论不同则该组记冲突。独立组中过半且至少两组支持为 consensus，单组 high 可为 single。其余为 uncertain 或 conflict。分别检查 identity 的种类、完整状态 selected、dissent 与 conflicting_groups。单图结果仍可能出错。
-- 状态有要求的方块应显式写全。例 oak_stairs@north:top、oak_stairs@east:bottom、smooth_stone_slab@top、oak_log@z、ladder@west、lantern@standing、lantern@hanging、water@source。活板门用 direction、open_bit、upside_down_bit，墙用四个 wall_connection_type_方向 和 wall_post_bit。状态取值按目标基岩版核对。只知道种类时填裸名。脚本检查常见状态，无法代替完整的游戏注册表。
+- 状态有要求的方块应显式写全。例 oak_stairs@north:top、oak_stairs@east:bottom、smooth_stone_slab@top、oak_log@z、ladder@west、lantern@standing、lantern@hanging、water@source。活板门用 direction、open_bit、upside_down_bit，墙用四个 wall_connection_type_方向 和 wall_post_bit。状态取值按目标基岩版核对。只知道种类时填裸名。脚本按方块表核对显式状态。缺失朝向、半格或开合信息时只对种类投票。例如 barrel@up 仍需结合开合情况填写 {"name":"barrel","states":{"facing_direction":1,"open_bit":false}}。
 - 在 review 中逐项复看对应视图。若无更强证据，按用途补 assume.block 与 assume.reason，确有需要才近似。状态需完整。近似保留疑点，新的可靠判断优先于旧近似。补图时保留原始记录，修正错误标注并再次运行。
 
 ## 用完整间隔估尺
