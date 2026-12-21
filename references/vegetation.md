@@ -67,7 +67,7 @@ tree 的 pos 是最下方原木坐标，脚下需有可种植土层。height 可
 
 grove 和 greenbelt 的 from、to 给出含两端的可种植**地面**范围。平地两端 Y 相同，坡地用最低与最高地面 Y，每列从上往下检查首个非空气方块，跳过铺装、水面和不适合种植的列。树冠可能超出根部范围。土层常用 grass_block 或 dirt。
 
-- grove 的 species 可用单个树种或对象中的正整数权重，默认橡树、白桦、大橡树按 6、2、1 混合。spacing 是最小水平株距，范围 3–24，默认 5。density 控制候选密度，范围 0–1，默认 0.72。自动保留疏密变化，遇障碍跳过整株，查看构建报告 vegetation 中的实际数量。重要单株单独用 tree。
+- grove 的 species 可用单个树种或对象中的正整数权重，默认橡树、白桦、大橡树按 6、2、1 混合。spacing 是最小水平株距，范围 3–24，默认 5。density 控制候选密度，范围 0–1，默认 0.72。自动保留疏密变化，遇障碍跳过整株，查看构建报告 vegetation 中的实际数量。重要单株单独用 tree。可选 max_slope 取 0–32 的整数。设置后，根部四邻都要在测量高度内找到可种植地面，与根部的高差均不超过该值。0 适合平整花坛，1 适合缓坡。quality.passages 会保留通行净空，树冠与檐口、道路的额外退距用 plant_clearance。
 - greenbelt 的 style 可选 trimmed 等高修剪、layered 前低后高、natural 成片错落。默认 layered。height 为最高 1–3 格。front 朝向人行道，north、south、west、east 依次为 −Z、+Z、−X、+X。默认沿长边布局，横向朝南、纵向朝东。block 与 accent 可引用树叶别名，分别用于主体和局部配色。非修剪式可用 flowers 列出 poppy、dandelion、oxeye_daisy、cornflower、allium、azure_bluet 的子集，花丛按段点缀。
 - 先完成地形、硬质铺装和建筑，再依次放置指定单株、自动林地、灌木和花。出生点和检查点附近的竖直空间自动保留。对整条通道、路口视线、门窗前方，使用 plant_clearance 的 from、to 标记需留空的实际三维范围。对人行道至少保留两格净高，高处允许树冠伸入。复核重要开口和路径。
 

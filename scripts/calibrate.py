@@ -23,6 +23,9 @@ def calibrate(plan,anchors):
     maps=[axis(anchors.get(k)) for k in "xyz"]
     def point(p):
         return [fn(a) for fn,a in zip(maps,p)]
+    def continuous(i,x):
+        a=int(x//1)
+        return maps[i](a)+(x-a)*(maps[i](a+1)-maps[i](a))
     def expand(part,offset=(0,0,0)):
         kind=part.get("type","box")
         if kind in ("repeat","group"):
@@ -35,27 +38,52 @@ def calibrate(plan,anchors):
                 for child in part.get("parts") or [part["part"]]:
                     yield from expand(child,shift)
             return
-        if kind not in ("box","line","hip_roof","gable_roof","block",
+        if kind not in ("box","line","hip_roof","gable_roof","block","facade","ridge_roof","staircase",
                         "tree","custom_tree","grove","greenbelt","plant_clearance"):
-            raise ValueError("Regenerate curved primitives from measured radii before calibration")
+            raise ValueError(f"Regenerate {kind} from measured dimensions before calibration")
         mapped=dict(part)
         for k in ("from","to","pos"):
             if k in part:
                 mapped[k]=point([a+b for a,b in zip(part[k],offset)])
+        if kind=="staircase":
+            a,b=mapped["from"],mapped["to"]
+            along=0 if part.get("axis","x")=="x" else 2
+            if b[1]<=a[1] or b[1]-a[1]!=abs(a[along]-b[along]):
+                raise ValueError("Redesign stairs to match calibrated rise and run")
         yield mapped
     for k in ("parts","blocks"):
         out[k]=[]
         for part in plan.get(k,[]):
             label=part.get("label")
-            if part.get("type")=="group" and label in plan.get("group_targets",{}):
+            if part.get("type")=="group" and (label or "evidence" in part):
                 # expand() has already applied offsets and repeat steps.
-                out[k].append(dict(type="group",label=label,parts=list(expand(part))))
+                group={key:value for key,value in part.items() if key not in ("part","step","count","offset")}
+                out[k].append(dict(group,parts=list(expand(part))))
             else:
                 out[k].extend(expand(part))
     if "spawn" in plan:
         out["spawn"]=point(plan["spawn"])
     out["checkpoints"]=[point(p) for p in plan.get("checkpoints",[])]
     out["cuts"]=sorted(set(map(maps[1],plan.get("cuts",[]))))
+    spec=out.get("quality",{})
+    def region(row):
+        for key in ("from","to"):
+            row[key]=point(row[key])
+    for row in spec.get("passages",[]):
+        region(row)
+    for row in spec.get("routes",[]):
+        if "start" in row:
+            row["start"]=point(row["start"])
+        row["goals"]=list(map(point,row["goals"]))
+        for box in row.get("avoid",[]):
+            region(box)
+    for key in ("lights","landmarks"):
+        for row in spec.get(key,[]):
+            row["pos"]=point(row["pos"])
+    for cam in out.get("previews",[]):
+        cam["eye"]=[continuous(i,v) for i,v in enumerate(cam["eye"])]
+        cam.pop("fit",None)
+        cam.pop("calibrated",None)
     out.setdefault("calibration",[]).append(anchors)
     return out
 

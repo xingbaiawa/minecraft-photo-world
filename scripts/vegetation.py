@@ -313,6 +313,8 @@ def plant(blocks, jobs, protected, resolve, report=None):
                 require(isinstance(species, dict) and species and all(
                     s in HEIGHT and type(w) is int and 1 <= w <= 100000
                     for s, w in species.items()), "Expected species or positive tree weights")
+                slope=p.get("max_slope")
+                require(slope is None or type(slope) is int and 0<=slope<=32,"Invalid grove slope")
                 planted = {}
                 names = sorted(species)
                 weights = [species[n] for n in names]
@@ -320,6 +322,10 @@ def plant(blocks, jobs, protected, resolve, report=None):
                     site = ground(blocks, x, z, y0, y1)
                     if not site or nearby(x, z, spacing):
                         continue
+                    if slope is not None:
+                        adjacent=[ground(blocks,x+i,z+k,y0,y1) for i,k in ((1,0),(-1,0),(0,1),(0,-1))]
+                        if any(q is None or abs(q[1]-site[1])>slope for q in adjacent):
+                            continue
                     root = x, site[1]+1, z
                     rng = local_random(seed, x, z, 1)
                     chosen = rng.choices(names, weights)[0]

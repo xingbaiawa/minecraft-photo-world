@@ -343,6 +343,13 @@ def test_reconstruction():
         check((0,2,10) in blocks and (2,2,10) not in blocks and "offset" not in fixture["parts"][1],
               "Correction export or source mutation")
         render_camera(blocks,dict(view,size=[40,24],far=16,samples=2),dest/"aa.png")
+    variant=dict(label="tower",variants=[dict(id="closer",parts=[
+        {"from":[0,1,10],"to":[1,3,10],"block":"iron_block"}])])
+    adjusted,model=compare_views(fixture,prepare(request,Path(".")),variant)
+    check(adjusted["status"]=="accepted" and (0,3,10) in compile_plan(model),"Local rebuild")
+    guard=dict(variant,protect=[{"from":[0,1,10],"to":[0,3,10]}])
+    rejected,unchanged=compare_views(fixture,prepare(request,Path(".")),guard)
+    check(rejected["status"]=="no_improvement" and unchanged==fixture,"Overwrote protected air")
     def attempt(data):
         return compare_views(fixture,prepare(data,Path(".")),data["search"])[0]["status"]
     disagree=deepcopy(request)
@@ -550,6 +557,8 @@ def test_tree_forms():
         check(read(build(source,folder))[0]==blocks,"Custom tree readback")
 
 def main():
+    from test_quality import run
+    run()
     test_site_scale()
     test_tree_forms()
     test_vegetation()
@@ -592,7 +601,13 @@ def main():
                                "size":[80,60],"far":45},d/"cam.png")
         check((d/"cam.png").stat().st_size>150,"Camera")
         demo=build(Path(__file__).resolve().parents[1]/"references"/"library.json",d)
-        check(len(read(demo)[0])==1867,"Legacy demo")
+        example,_=read(demo)
+        check(example[6,65,-1][0]=="oak_stairs" and len(example)==2087,"Library stairs")
+        report=json.loads((d/"Library.report.json").read_text(encoding="utf8"))
+        q=report["quality"]
+        check(q["status"]=="checked" and q["archive"]["decoded"] and len(q["checks"])==5
+              and not q["structure"]["detached_blocks"],"Incomplete quality report")
+        check((d/"Library.view-01.png").stat().st_size>1000,"Missing camera preview")
     print("All checks passed.")
 
 if __name__=="__main__":

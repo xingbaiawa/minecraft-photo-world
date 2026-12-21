@@ -137,7 +137,7 @@ def fuse(data):
 def resolve(plan,results,accepted=()):
     out=deepcopy(plan)
     def visit(part):
-        for key in ("pos","from","to","center"):
+        for key in ("pos","from","to","center","origin"):
             ref=part.get(key)
             if isinstance(ref,dict) and "anchor" in ref:
                 name=ref["anchor"]

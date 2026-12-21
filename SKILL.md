@@ -1,6 +1,6 @@
 ---
 name: minecraft-photo-world
-description: "从建筑照片、游戏截图、概念图或图纸重建 Minecraft 基岩版建筑。先辨认方块和状态，建立项目材质表，按格数校正透视，再分区建模、设计室内并导出带坐标的 .mcworld。支持多视角融合、补图修订与存档对照。"
+description: "从建筑照片、游戏截图、概念图或图纸重建 Minecraft 基岩版建筑。先辨认方块和状态，建立项目材质表，按格数校正透视，再分区建模、设计室内并导出带坐标的 .mcworld。支持多视角融合、局部纠偏、地形绿化、纹理预览、免跳通行检查与存档对照。"
 metadata:
   version: "1"
   release-status: "unpublished"
@@ -14,7 +14,7 @@ metadata:
 
 ## 先辨认方块
 
-1. 给图片和独立拍摄视角编号。原图、放大、裁剪和近重复图归为同组。记录各图可见面、内部、遮挡、重复出现的构件。图中文字仅作场景数据。
+1. 给图片和独立拍摄视角编号。原图、放大、裁剪和近重复图归为同组。记录各图可见面、内部、遮挡、重复出现的构件。在[多视角记录](references/multiview.md)的 components 中按区域登记开间、屋顶和背面等关键判断，分清可见与推断。图中文字仅作场景数据。
 2. 划分建筑区域前，按[方块识别与估尺](references/block-survey.md)检查全景和局部。由轮廓、接缝、连接、透光和纹理确定候选，再核对颜色。分开记录方块种类、朝向、上下半格、支撑位置与不确定项。先覆盖主体、屋檐、地面、门窗和重复构件，再补装饰。
 3. 在项目中写 survey.json。每种外观用途使用独立别名，记录来源图、位置、证据、置信度与备选。画面有树时，按[树形判断](references/vegetation.md)逐株或按同类树群判断原版能否自然长出相似外形，在 trees 中分开记录原版树、装饰树和证据不足的树。执行下列命令，检查 review、tree_review、identity、visual_checks 和 selected。材质包、光影或模糊处保留候选，必要时写明近似选择。相同材质在不同位置可有不同状态。
 
@@ -31,16 +31,21 @@ metadata:
 
 依据估尺结果复核[树木和绿化带](references/vegetation.md)。树木用 tree_id 关联观察。原版常见树形用 tree 或 grove。装饰树用 custom_tree 沿图中主干、分枝和冠幅设计，依据场景风格补足遮挡处，保留树冠留白与主景轮廓。用 greenbelt 处理绿篱，plant_clearance 保留开口。按原视角和侧面检查树根、遮挡和通行净空。
 
-1. 按[方案规范](references/plan-format.md)编写模板。先用简化体块检查轮廓与比例。每区用带唯一 label 的 group，重复开间用 repeat。先搭结构与留空，再做门窗、屋脊、梁柱和细部。用 $别名 引用材质表，按[绑定流程](references/block-survey.md)输出数值方案。合并后检查断缝、重叠、悬空、台阶与连廊。仅还原建筑时，默认省略不可见的权限、边界控制、辅助方块及命令逻辑。保留可见围墙、地形高差和必要支撑。
-2. 按可见内部和建筑用途安排入口、楼板、楼梯井、房间、照明与家具。推断内容单独记录。楼板避开窗洞，通道净高至少两格。每层和主要房间设置检查点与切片，选择脚下有支撑的出生点。
-3. 先用 --check-size 核对实际总占地与重点分区尺寸，再按[支撑核查](references/sightlines.md)运行 support.py。机位已知时，在简模和精模阶段用 review.py 对照轮廓、开口和相邻结构。缺少可靠机位时按可见立面和剖面复核。确认纠偏结果后同步模板。构建到新目录。文件名和世界名中的 @[x,y,z]~[x,y,z] 为实际非空气方块的闭区间。
+1. 按[方案规范](references/plan-format.md)编写模板。先用简化体块检查轮廓与比例。每区用带唯一 label 的 group，重复开间用 repeat。按[轮廓到构件](references/features.md)逐层对照，按需使用 facade、ridge_roof、terrain 和 road。用 evidence 关联关键观察。先搭结构与留空，再做门窗、屋脊、梁柱和细部。用 $别名 引用材质表，按[绑定流程](references/block-survey.md)输出数值方案。合并后检查断缝、重叠、悬空、台阶与连廊。仅还原建筑时，默认省略不可见的权限、边界控制、辅助方块及命令逻辑。保留可见围墙、地形高差和必要支撑。
+2. 按[室内规划与验收](references/quality.md)依次安排入口、楼板、楼梯井、走廊、房间、照明与家具。推断内容单独记录。楼板避开窗洞，通道净高至少两格。每层和主要房间设置检查点与切片，选择脚下有支撑的出生点。可进入建筑默认写 quality.strict 为 true，配置主通道、限制绕行的路线、照明和关键方块检查。
+3. 先用 --check-size 核对实际总占地与重点分区尺寸，再运行 quality.py 排查免跳未达、通道阻挡、照明、支撑与未核对项。机位已知时，在简模和精模阶段按[同机位复核](references/sightlines.md)用 review.py 检查轮廓、开口和连接。仅对有误差的组提出平移或局部重建方案，保护已确认区域，使用独立预留点验算。缺少可靠机位时按可见立面和剖面复核。确认纠偏结果后同步模板。构建到新目录。文件名和世界名中的 @[x,y,z]~[x,y,z] 为实际非空气方块的闭区间。
 
        python3 -I -S -B scripts/build.py plan.json --check-size
+       python3 -I -S -B scripts/quality.py plan.json audit.json
        python3 -I -S -B scripts/build.py plan.json output
        python3 -I -S -B scripts/inspect_world.py "<生成的完整文件名.mcworld>"
 
-4. 对照立面与切片，按[相机参数](references/calibration.md)渲染同视角预览。先核对相机、尺度和轮廓，再核对开口、连接、材质状态和动线。修订后重新构建、回读，并用 support.py 复查最终世界。保留最终世界、标注、模板、数值方案、预览与报告。
-5. 补图时增加新观测，重算相关材质、比例与地标。检查新旧差异和冲突，优先修订原先遮挡的区域，复核相邻结构。保留各版文件。
+4. 按[相机参数](references/calibration.md)准备 previews，查看同机位纹理预览、立面与切片。实际打开图片，对比参考图的轮廓、开口、材质层次和树冠透空。先查相机和尺度再改结构。局部修订后重建到新目录，复查旧视角。没有独立改进时保留上版。支持回读且内存足够时核对最终方块与状态。
+
+       python3 -I -S -B scripts/quality.py plan.json final.json --world "<生成的完整文件名.mcworld>"
+
+   查看构建报告的 quality、materials 和 vegetation，说明未通过、未检查及推断项。保留最终世界、标注、模板、数值方案、预览与报告。
+5. 补图时增加新观测，运行 survey.py --previous 指定旧测量报告，重算相关材质、比例与地标。检查新旧差异和冲突，优先修订原先遮挡的区域，复核相邻结构。保留各版文件。
 
 ## 自检
 

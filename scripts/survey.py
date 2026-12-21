@@ -14,6 +14,8 @@ from build import COLORS, material
 from fuse import numeric, pixel, require
 from measure import plane
 from site_scale import layout
+from features import KINDS
+from evidence import components, changes, summarize
 
 CUES = {"shape", "joint", "texture", "pattern", "orientation", "attachment",
         "transparency", "flow", "color", "lighting"}
@@ -340,6 +342,8 @@ def survey(data):
     review = [k for k, v in surfaces.items() if v["status"] in ("uncertain","conflict")
               or any(d["dissent"] or d["conflicting_groups"] for d in (v, v["identity"]))]
     result = dict(surfaces=surfaces, review=review, scales=scales)
+    if "components" in data:
+        result["components"]=components(data["components"],groups)
     if "site" in data:
         result["site"] = layout(data["site"], scales)
     if data.get("trees"):
@@ -373,6 +377,9 @@ def bind(template, report):
     used = set()
     noted = set()
     site = report.get("site")
+    plan["survey_summary"]={k:len(report.get(k,[])) for k in ("surfaces","review","trees","tree_review")}
+    if "components" in report:
+        plan["evidence_summary"]=summarize(report["components"])
     if site:
         require(site["status"] == "ready", "Resolve conflicting site references before binding")
         require(plan.setdefault("site_target", site["size"]) == site["size"],
@@ -399,9 +406,34 @@ def bind(template, report):
     if "checkpoints" in plan:
         plan["checkpoints"] = list(map(marker, plan["checkpoints"]))
 
+    for row in plan.get("quality",{}).get("routes",[]):
+        if "start" in row:
+            row["start"]=marker(row["start"])
+        row["goals"]=list(map(marker,row["goals"]))
+    for name in ("lights","landmarks"):
+        for row in plan.get("quality",{}).get(name,[]):
+            row["pos"]=marker(row["pos"])
+
     def visit(part):
         kind = part.get("type")
-        for key in ("pos", "center"):
+        if "evidence" in part:
+            key=part["evidence"]
+            rec=report.get("components",{}).get(key)
+            require(rec and rec["status"]!="conflict",f"Review component {key}")
+            if "observed_value" in part:
+                require(part["observed_value"]==rec["value"],f"Stale component {key}")
+            part["observed_value"]=rec["value"]
+        if kind=="road" and "grade" in part:
+            fill=part["grade"]["fill"]
+            if isinstance(fill,str) and fill.startswith("$"):
+                used.add(fill)
+        if kind in KINDS:
+            for field in ("frame","wall","glass","trim","mullion","ridge","cover","gable",
+                          "surface","rock","bank","water","curb","stripe"):
+                key=part.get(field)
+                if isinstance(key,str) and key.startswith("$"):
+                    used.add(key)
+        for key in ("pos", "center", "origin"):
             if key in part:
                 part[key] = marker(part[key])
         for key in ("from", "to"):
@@ -439,7 +471,7 @@ def bind(template, report):
             require(block.get("states") and candidate(block)[1] is None,
                     f"Specify complete states for {alias}")
 
-        for key in [part.get("block"), part.get("accent"), part.get("trunk"),
+        for key in [part.get("block"), part.get("under"), part.get("accent"), part.get("trunk"),
                     part.get("leaves"), *part.get("mix", {})]:
             if isinstance(key, str) and key.startswith("$"):
                 used.add(key)
@@ -469,12 +501,18 @@ if __name__ == "__main__":
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--planes", type=Path)
+    parser.add_argument("--previous",type=Path,help="Previous survey report to compare")
     parser.add_argument("--template", type=Path)
     parser.add_argument("--plan", type=Path)
     args = parser.parse_args()
     require(bool(args.template) == bool(args.plan), "Use --template with --plan")
     data = json.loads(args.input.read_text(encoding="utf-8-sig"))
     report = survey(data)
+    if args.previous:
+        old=json.loads(args.previous.read_text(encoding="utf-8-sig"))
+        report["component_changes"]=changes(old.get("components",{}),report.get("components",{}))
+    if "components" in report:
+        print("Components:",summarize(report["components"]))
     save(args.output, report)
     print(len(report["surfaces"]), "surfaces. Review:", ", ".join(report["review"]) or "none")
     if "site" in report:

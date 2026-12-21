@@ -5,7 +5,7 @@ import re
 import sys
 import tempfile
 from math import isqrt, sqrt
-from collections import Counter, deque
+from collections import Counter
 from pathlib import Path
 from itertools import product
 
@@ -13,7 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bedrock import write
 from inspect_world import verify
 from preview import render, COLORS
-from materials import FLOWERS, mixer, preset
+from materials import mixer, preset
+from quality import audit, enforce, spawn_at, traverse
+from features import KINDS, expand_feature
 from vegetation import plant
 from site_scale import group_sizes, size_check
 
@@ -50,6 +52,10 @@ def compile_plan(plan, vegetation_report=None, group_report=None):
         kind = p.get("type","box")
         def point(key):
             return plus(xyz(p[key]),offset)
+        if kind in KINDS:
+            for child in expand_feature(p):
+                expand(child,offset)
+            return
         if kind in ("repeat","group"):
             offset = plus(offset,xyz(p.get("offset",[0,0,0])))
             count = p.get("count",1)
@@ -136,6 +142,8 @@ def compile_plan(plan, vegetation_report=None, group_report=None):
                 for k in range(lo[across],hi[across]+1):
                     u=a[along]+direction*j
                     x,z=(u,k) if along==0 else (k,u)
+                    if "under" in p and (x,y-1,z) not in blocks:
+                        expand(dict(pos=[x,y-1,z],block=p["under"]))
                     put((x,y,z))
                     placed=blocks.get((x,y,z))
                     require(placed is not None,"A tread cannot be air")
@@ -172,7 +180,9 @@ def compile_plan(plan, vegetation_report=None, group_report=None):
                 return round(d*(len(ys)-1)/span)
             for x,z in product(xs,zs):
                 d = dist(x,z)
-                bottom = 0 if p.get("solid") else min(rise(d),rise(d-1)+1) if d else 0
+                bottom = 0
+                if d and not p.get("solid"):
+                    bottom = min(rise(d), rise(d-1) + (0 if p.get("backed") else 1))
                 for j in range(bottom,rise(d)+1):
                     put((x,ys[j],z))
         elif kind=="box":
@@ -194,42 +204,22 @@ def compile_plan(plan, vegetation_report=None, group_report=None):
         stops=list(plan.get("checkpoints",[]))
         if "spawn" in plan:
             stops.append(plan["spawn"])
+        for route in plan.get("quality",{}).get("routes",[]):
+            stops.extend(route["goals"])
+            if "start" in route:
+                stops.append(route["start"])
+        for row in plan.get("quality",{}).get("passages",[]):
+            planting.append(({"type":"plant_clearance"},xyz(row["from"]),xyz(row["to"])))
         protected={(x,y+j,z) for x,y,z in map(xyz,stops) for j in range(-1,3)}
         plant(blocks,planting,protected,lambda key:material(key,palette),vegetation_report)
     require(blocks,"No non-air blocks")
     return blocks
 
 def walk(blocks,plan):
-    # Feet on solid geometry with at least two free cells, allowing a one-block jump.
-    def solid(p):
-        return p in blocks and blocks[p][0] not in FLOWERS
-    def clear(p):
-        x,y,z=p
-        return y<=318 and not solid(p) and not solid((x,y+1,z)) and solid((x,y-1,z))
-    if "spawn" in plan:
-        spawn=xyz(plan["spawn"])
-    else:
-        spawn=next(((x,y+1,z) for x,y,z in blocks if clear((x,y+1,z))),None)
-    require(spawn and clear(spawn),f"Unsafe spawn {spawn}")
-    goals={xyz(g) for g in plan.get("checkpoints",[])}
-    seen={spawn}
-    queue=deque([spawn])
-    while goals and queue:
-        x,y,z=queue.popleft()
-        goals.discard((x,y,z))
-        for dx,dz in ((1,0),(-1,0),(0,1),(0,-1)):
-            for dy in (0,1,-1):
-                p=(x+dx,y+dy,z+dz)
-                if p in seen or not clear(p):
-                    continue
-                if dy==1 and solid((x,y+2,z)):
-                    continue
-                if dy==-1 and solid((p[0],y+1,p[2])):
-                    continue
-                seen.add(p)
-                queue.append(p)
-    require(not goals,f"Unreachable room checkpoints {goals}")
-    return spawn
+    start=spawn_at(blocks,plan)
+    missed=traverse(blocks,start,map(xyz,plan.get("checkpoints",[])),False)
+    require(not missed,f"Unreachable room checkpoints {missed}")
+    return start
 
 def build(source,folder,force=False,check_size=False):
     plan=json.loads(Path(source).read_text(encoding="utf-8-sig"))
@@ -250,20 +240,23 @@ def build(source,folder,force=False,check_size=False):
             print(key,result)
         return
     spawn=walk(blocks,plan)
+    quality=audit(blocks,plan,spawn)
+    enforce(plan,quality)
     name=re.sub(r'[\x00-\x1f<>:"/\\|?*@~]',"_",plan["name"]).strip(" .")[:54]
     require(name,"Missing name")
     title=name+"@"+"~".join("["+ ",".join(map(str,p))+"]" for p in bounds)
     folder=Path(folder)
     folder.mkdir(parents=True,exist_ok=True)
     out=folder/(title+".mcworld")
-    report=dict(name=title,bounds=bounds,spawn=spawn,blocks=len(blocks),
+    report=dict(name=title,bounds=bounds,spawn=spawn,blocks=len(blocks),quality=quality,
                 materials=Counter(b[0] for b in blocks.values()),
+                preview_count=len(plan.get("previews",[])),
                 assumption_count=len(plan.get("inference_notes") or []),
                 view_count=len(plan.get("views") or []),
                 calibration_count=len(plan.get("calibration") or []),
                 checkpoints=plan.get("checkpoints",[]),
-                block_types=len({b[0] for b in blocks.values()}),state_count=len(set(blocks.values())),
-                unlisted_blocks=sorted({b[0] for b in blocks.values()}-COLORS.keys()))
+                block_types=quality["block_types"],state_count=len(set(blocks.values())),
+                unlisted_blocks=quality["unlisted_blocks"])
     if planting:
         report["vegetation"]=planting
     if size:
@@ -273,15 +266,22 @@ def build(source,folder,force=False,check_size=False):
     with tempfile.TemporaryDirectory(dir=folder) as d:
         temp=Path(d)/out.name
         write(temp,title,spawn,blocks)
-        verify(temp,blocks)
+        _,records=verify(temp,blocks)
+        quality["archive"]=dict(verified_batches=records,decoded=len(blocks)<=1000000)
         render(Path(d),name,blocks,bounds,plan)
+        if plan.get("previews"):
+            from camera import render_camera
+            for i,cam in enumerate(plan["previews"],1):
+                require("alignment" not in cam,"Use model coordinates in previews")
+                render_camera(blocks,cam,Path(d)/(name+f".view-{i:02d}.png"),plan.get("colors"))
         (Path(d)/(name+".report.json")).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf8")
         files=list(Path(d).iterdir())
         for f in files:
             require(force or not (folder/f.name).exists(),f"File exists: {f.name}. Use a fresh folder or --force.")
         for f in files:
             f.replace(folder/f.name)
-    print(out, len(blocks), "blocks verified")
+    print(out, len(blocks), "blocks verified. Quality:",quality["status"],
+          "No-jump misses:",len(quality["no_jump"]["missed"]))
     return out
 
 if __name__=="__main__":

@@ -12,8 +12,11 @@
 - [树木和绿化带](vegetation.md)的 tree、custom_tree、grove、greenbelt 在其他方块完成后种植。用 plant_clearance 指定禁种范围。它只影响植被图元，不放置方块。
 - type 为 repeat 或 group 时用 parts（或单个 part）、count 和 step，每次平移一个 step，允许嵌套。group 和 repeat 支持整数 offset，例如 {"type":"group","offset":[0,2,0],"parts":[{"pos":[6,64,9],"block":"stone"}]} 在 [6,66,9] 放置方块。各层偏移和每次重复的 step 累加。分区调整时同步修改独立的出生点和检查点，跨区楼梯与连廊单独核对。例如 {"type":"repeat","count":5,"step":[3,0,0],"part":{"from":[1,66,0],"to":[2,68,0],"block":"glass"}}。
 - cylinder、tower、cone、dome 用底部 center、radius、height，可选 hollow。gable_roof 和 hip_roof 用 from、to 给定屋檐到最高点的包围盒，默认薄壳，可设 solid。双坡屋顶 ridge_axis 为 x 或 z，山墙另补。
-- 楼梯使用 staircase，特殊形状可用 repeat。路线检查将支持的单格花卉视为可穿过，其余非空气方块占满整格，允许上下一级，不模拟门、梯子、水、碰撞形状或游戏物理。不要用穿过家具的路线代替实际走廊。
-- PNG 是近似颜色方块投影，玻璃按实色显示。front 从 -Z 看，left 从 -X 看，top 朝下，图上方是 -Z。报告记录几何、材料统计和检查点。脚本只写普通方块和状态，无方块实体、物品、命令、红石功能或生物。检查器仅适用于本工具刚导出的原名文件。
+- [建筑与环境图元](features.md)支持 facade 立面、ridge_roof 屋顶、terrain 高程地形和 road 折线路面。地形在先，挖填和结构在后。
+- 楼梯使用 staircase，特殊形状可用 repeat。按[室内与验收](quality.md)设置 quality。常规检查允许跳一级，免跳检查验证正放楼梯方向、平台和净空。可指定通道、禁入区、照明和关键方块状态。
+- 正投影与等轴测 PNG 保留纯色示意，玻璃按实色显示。front 从 -Z 看，left 从 -X 看，top 朝下，图上方是 -Z。报告记录几何、材料统计和检查点。脚本只写普通方块和状态，无方块实体、物品、命令、红石功能或生物。检查器仅适用于本工具刚导出的原名文件。
+- previews 是可选的[相机配置](calibration.md)数组。例 [{"eye":[17.5,76,-26],"yaw":-33,"down":7,"hfov":82,"size":[384,216],"far":58}]。使用模型坐标，不带 alignment。构建时依次输出 .view-01.png 等透视预览。textured 默认为 true。
+
 ## 细部与材质
 
 从图片建模时先按[方块识别与估尺](block-survey.md)生成项目材质表，在模板引用 $别名，经过绑定后再构建。已有纯数值方案仍可直接构建。楼梯等建造默认值只适用于方案阶段。
@@ -22,9 +25,9 @@
 
 - 短名可带状态。例 smooth_stone_slab@bottom、polished_andesite_slab@top、normal_stone_stairs@east、oak_stairs@north:top、quartz_pillar@x、bone_block@y。楼梯方向指高的一侧，east / west / south / north 依次对应 +X / -X / +Z / -Z。默认楼梯为 east，半砖为 bottom，柱轴为 y。材料定义见 scripts/materials.py。显式 states 优先，完整对象需自行填全状态。复杂墙的连接、容器和多格方块不能仅靠名称恢复。
 - 以 mix 代替 block，按固定种子和绝对坐标混合。例 {"from":[0,64,0],"to":[24,72,0],"mix":{"white_concrete":7,"white_wool":2,"smooth_quartz":1},"seed":8}。权重为正整数。有光影、滤镜或材质包时，按叶簇、玻璃、金属接缝等结构特征复核材质，避免把树冠做成木板等实心材料。oak_leaves、cherry_leaves 默认使用持久树叶。优先保持主色、线脚和大色带，避免全场随机噪点。重力方块下方需有支撑，易融材料受光照和方块更新影响。
-- 同一层级的装饰用半砖收边、楼梯过渡、栏杆和细柱表达尺寸。检查游戏版本和朝向。当前路线检查仍按整格估算，必要时保留实体台阶和两格高通道。
+- 同一层级的装饰用半砖收边、楼梯过渡、栏杆和细柱表达尺寸。检查游戏版本和朝向。台阶与装饰的碰撞近似按整格估算，另行核对可通行宽度。
 ## 入口与垂直交通
 
 - arch 在 from 到 to 之间填充带半椭圆顶的拱形区域。axis 选 x 或 z 作为宽度方向，另一水平轴为厚度。rise 是顶部弧线的高度，默认宽度取半向下取整。先设置外拱，再用较小的 air 拱开洞。例 {"type":"arch","axis":"x","from":[-3,65,0],"to":[3,71,1],"rise":3,"block":"air"}。
-- staircase 的 from 和 to 指首级与末级的对角方块，axis 为上升的水平轴。每前进一格上升一格，另一水平轴决定梯宽。楼梯方块自动匹配上升方向。例 {"type":"staircase","from":[0,65,5],"to":[1,69,1],"axis":"z","cut":true,"block":"oak_stairs"}。cut 默认关闭，开启时清除每级上方三格，在楼板完成后、扶手和灯具之前执行。检查顶层净空、起止平台和两端动线。
+- staircase 的 from 和 to 指首级与末级的对角方块，axis 为上升的水平轴。每前进一格上升一格，另一水平轴决定梯宽。楼梯方块自动匹配上升方向。例 {"type":"staircase","from":[0,65,5],"to":[1,69,1],"axis":"z","cut":true,"block":"oak_stairs"}。cut 默认关闭，开启时清除每级上方三格，在楼板完成后、扶手和灯具之前执行。可选 under 材质在每级下方的空位补一格托底。检查顶层净空、起止平台和两端动线。
 - 空心穹顶和锥体逐层向内补齐到下一圈，保留内部空腔。轴向校准后需重新计算半径和高度；楼梯也需按新的楼层间距重新布置。

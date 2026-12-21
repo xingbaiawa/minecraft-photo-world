@@ -1,4 +1,4 @@
-"""Check model-authored image probes and try bounded translations of one named group."""
+"""Check model-authored image probes and compare bounded local revisions of one named group."""
 import argparse
 import json
 import sys
@@ -11,6 +11,8 @@ from fuse import numeric, require
 from pose import pixel
 from preview import png
 from support import inspect
+from quality import audit, inside, region
+from site_scale import size_check
 
 
 def prepare(data, folder):
@@ -73,6 +75,31 @@ def improved(before, after):
     return loss(after)<loss(before) and all(after[k]["misses"]<=v["misses"] for k,v in before.items())
 
 
+def proposals(search):
+    offsets=search.get("offsets",[])
+    variants=search.get("variants",[])
+    require(1<=len(offsets)+len(variants)<=32,"Try 1 to 32 local proposals")
+    seen=set()
+    for shift in offsets:
+        require(numeric(shift,3) and all(type(n) is int for n in shift), "Integer shifts only")
+        if any(shift) and tuple(shift) not in seen:
+            seen.add(tuple(shift))
+            yield shift,None
+    for row in variants:
+        key=row.get("id")
+        parts=row.get("parts")
+        require(isinstance(key,str) and key and key not in seen and isinstance(parts,list) and parts
+                and all(isinstance(p,dict) for p in parts),"Use unique variant ids with parts")
+        seen.add(key)
+        yield key,parts
+
+
+def protected(blocks,boxes):
+    if not boxes:
+        return {}
+    return {p:m for p,m in blocks.items() if any(inside(p,b) for b in boxes)}
+
+
 def compare(plan, views, search=None):
     base = compile_plan(plan)
     start = walk(base, plan)
@@ -94,22 +121,31 @@ def compare(plan, views, search=None):
     require(len(groups)==1, "Choose a unique top-level group label")
     index = groups[0]
     origin = plan["parts"][index].get("offset",[0,0,0])
-    offsets = search["offsets"]
-    require(1 <= len(offsets) <= 32, "Try 1 to 32 translations")
+    boxes=[region(r) for r in search.get("protect",[])]
+    frozen=protected(base,boxes)
+    prev=audit(base,plan,start,health)
+    report["quality_before"]=prev
     winner, lowest, tied = None, loss(baseline), False
-    seen = set()
     del base
-    for shift in offsets:
-        require(numeric(shift,3) and all(type(n) is int for n in shift), "Integer shifts only")
-        if not any(shift) or tuple(shift) in seen:
-            continue
-        seen.add(tuple(shift))
+    for shift,parts in proposals(search):
         candidate = deepcopy(plan)
-        candidate["parts"][index]["offset"] = [x+d for x,d in zip(origin,shift)]
-        trial = dict(shift=shift)
+        group=candidate["parts"][index]
+        if parts is None:
+            group["offset"]=[x+d for x,d in zip(origin,shift)]
+            trial=dict(shift=shift)
+        else:
+            group.pop("part",None)
+            group["parts"]=deepcopy(parts)
+            trial=dict(variant=shift)
         report["trials"].append(trial)
         try:
-            blocks = compile_plan(candidate)
+            groups={}
+            blocks=compile_plan(candidate,group_report=groups)
+            require(all(row["passed"] for row in groups.values()),"Group dimensions changed")
+            if "site_target" in candidate:
+                bounds=[tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min,max)]
+                require(size_check(bounds,candidate["site_target"])["passed"],"Site dimensions changed")
+            require(protected(blocks,boxes)==frozen,"Protected voxels changed")
             result = score(blocks, views, False)
             trial["misses"] = loss(result)
             if not improved(baseline, result) or loss(result)>lowest:
@@ -121,22 +157,26 @@ def compare(plan, views, search=None):
             if any(support[k]>health[k] for k in ("components","missing_supports","detached_blocks")):
                 trial["rejected"]="support_regression"
                 continue
+            current=audit(blocks,candidate,start,support)
+            require(not (set(current["no_jump"]["missed"])-set(prev["no_jump"]["missed"]))
+                    and not (set(current["failed"])-set(prev["failed"]))
+                    and (current["strict_spawn"] or not prev["strict_spawn"]),"Quality regression")
             if loss(result)==lowest:
                 tied=True
             else:
                 lowest, tied = loss(result), False
-                winner = candidate, shift, result, support
-        except ValueError as exc:
+                winner = candidate, shift, result, support, current
+        except (ValueError,KeyError,TypeError) as exc:
             trial["rejected"] = str(exc)
         finally:
             blocks = None
     if not winner or tied:
         report["status"] = "ambiguous" if tied else "no_improvement"
         return report, plan
-    candidate, shift, result, support = winner
+    candidate, shift, result, support, current = winner
     # Evaluate exactly one train-selected solution on the untouched check set.
     after = score(compile_plan(candidate), views, True)
-    report.update(proposed=shift, after=result, checks_after=after, structure_after=support)
+    report.update(proposed=shift, after=result, checks_after=after, structure_after=support,quality_after=current)
     if not improved(checks, after):
         report["status"]="not_confirmed"
         return report, plan
@@ -148,7 +188,7 @@ def overlay(blocks, views, dest, plan, scores, checks, width):
     for i,(name, cam, _) in enumerate(views):
         w,h=cam["size"]
         height=max(1,round(width*h/w))
-        config=dict(cam,size=[width,height],samples=1)
+        config=dict(cam,size=[width,height],samples=1,textured=False)
         pixels=render_camera(blocks,config,None,plan.get("colors"))
         for item in scores[name]["tests"]+checks[name]["tests"]:
             u,v=item["uv"]

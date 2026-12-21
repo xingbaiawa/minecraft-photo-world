@@ -8,6 +8,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from preview import png,COLORS
 from materials import FLOWERS
 from archive import read,check
+from texture import thin_hit, surface
 
 def tracer(blocks, config):
     """Use exactly the same rays and partial-block intersections for probes and images."""
@@ -25,7 +26,7 @@ def tracer(blocks, config):
     check(0<far<=2048,"Invalid view distance")
     check(all(math.isfinite(a) for a in (X,Y,Z,sy,cy,sp,cp)), "Nonfinite camera")
     ox,oy,oz=map(math.floor,eye)
-    def trace(px, py):
+    def trace(px, py, layers=None):
         v=(py-h*.5)/focal
         dy=-sp-v*cp
         forward=cp-v*sp
@@ -73,20 +74,11 @@ def tracer(blocks, config):
                 if not hits:
                     continue
                 t=min(hits)
-            elif m=="iron_bars" or m.endswith("_pane"):
-                # Two thin crossing strips; neighbours are not reconnected here.
-                t2=min(tx,ty,tz)
-                hits=[]
-                for origin,dir_,low in ((X,dx,x),(Z,dz,z)):
-                    if abs(origin+dir_*t-low-.5)<=.07:
-                        hits.append(t)
-                    elif dir_:
-                        at=(low+(.43 if dir_>0 else .57)-origin)/dir_
-                        if t<=at<t2:
-                            hits.append(at)
-                if not hits:
+            elif m=="iron_bars" or m.endswith(("_pane","_fence")):
+                result=thin_hit(blocks,(x,y,z),m,eye,(dx,dy,dz),t,min(tx,ty,tz))
+                if not result:
                     continue
-                t=min(hits)
+                t,light=result
             elif m.endswith("_stairs"):
                 props=dict(props)
                 direction=props.get("weirdo_direction",0)
@@ -104,6 +96,7 @@ def tracer(blocks, config):
                         continue
                     else:
                         t=hor
+                        light=.69 if direction<2 else .84
             elif m.endswith("_carpet"):
                 if Y+dy*t-y>.0625:
                     hit=(y+.0625-Y)/dy if dy else -1
@@ -121,6 +114,9 @@ def tracer(blocks, config):
                     light=1 if j<0 else .58
             if t > far:
                 return None
+            if layers is not None:
+                if not layers(m,props,(x,y,z),(X+t*dx,Y+t*dy,Z+t*dz),light,t):
+                    continue
             return m, t, (x,y,z), light
     return trace
 
@@ -152,14 +148,36 @@ def render_camera(blocks,config,target,colors=None):
             haze=min(.33,int(t//8)*8*.0007)
             cache[key]=bytes(int(s*haze+r*light*(1-haze)) for r,s in zip(rgb,sky))
         return cache[key]
+    detailed=config.get("textured",True)
+    palette={m:bytes.fromhex(rgb) for m,rgb in colors.items()} if detailed else {}
+    check(all(len(rgb)==3 for rgb in palette.values()),"Need six digit RGB")
+    def pixel_at(px,py):
+        if not detailed:
+            return shade(trace(px,py),py)
+        value=[0.,0.,0.]
+        weight=1.
+        def blend(m,props,pos,hit,light,t):
+            nonlocal weight
+            if m in FLOWERS and hit[1]-pos[1]<.44:
+                m="grass_block"
+            rgb,alpha=surface(m,props,pos,hit,light,palette)
+            if not alpha:
+                return False
+            haze=min(.33,t*.0007)
+            for i in range(3):
+                value[i]+=alpha*weight*(sky[i]*haze+rgb[i]*(1-haze))
+            weight*=1-alpha
+            return weight<.012
+        trace(px,py,blend)
+        return bytes(round(value[i]+weight*sky[i]) for i in range(3))
     offsets=[((a+.5)/ss,(b+.5)/ss) for a in range(ss) for b in range(ss)]
     for row in range(h):
         pixels.append(0)
         for col in range(w):
             if ss==1:
-                pixels.extend(shade(trace(col+.5,row+.5),row+.5))
+                pixels.extend(pixel_at(col+.5,row+.5))
             else:
-                samples=[shade(trace(col+x,row+y),row+y) for x,y in offsets]
+                samples=[pixel_at(col+x,row+y) for x,y in offsets]
                 pixels.extend(round(sum(c)/len(samples)) for c in zip(*samples))
     if target is None:
         return pixels
@@ -195,6 +213,10 @@ if __name__=="__main__":
             return ((z if flip else x)*sx+a,y+b,(x if flip else z)*sz+c)
         def oriented(item):
             name,states=item
+            if flip and name.endswith("_log") and "pillar_axis" in dict(states):
+                props=dict(states)
+                props["pillar_axis"]={"x":"z","z":"x","y":"y"}[props["pillar_axis"]]
+                return name,tuple(sorted(props.items()))
             if name.endswith("_stairs") and "weirdo_direction" in dict(states):
                 props=dict(states)
                 direction=props["weirdo_direction"]
