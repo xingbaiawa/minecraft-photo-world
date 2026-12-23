@@ -21,45 +21,96 @@ def vectorDelta(a, b):
 	return [x - y for x, y in zip(a, b)]
 
 
+def HorizontalSign(cam):
+	"""返回相机画面水平轴的镜像符号。"""
+	mirror = cam.get("mirror_x", False)
+	Check(type(mirror) is bool, "水平镜像标志应为布尔值")
+	return -1 if mirror else 1
+
+
+def OrthoWidth(cam):
+	"""读取可选的正交画面宽度。"""
+	if "ortho_width" not in cam:
+		return None
+	width = cam["ortho_width"]
+	Check(IsNumberList([width], 1) and width > 0 and "hfov" not in cam, "正交宽度应为正数，不能同时指定视场角")
+	return width
+
+
+def ImageFrame(cam):
+	"""图像主点用画幅比例表示，横滚按画面顺时针计。"""
+	u, v = cam.get("principal", [0.5, 0.5])
+	angle = cam.get("roll", 0)
+	Check(IsNumberList([u, v, angle], 3) and abs(angle) <= 180, "主点或横滚角无效")
+	w, h = cam["size"]
+	r = math.radians(angle)
+	return u * w, v * h, math.cos(r), math.sin(r)
+
+
 def cameraAxes(cam):
 	w, h = cam["size"]
 	yaw, pitch = map(math.radians, (cam["yaw"], cam["down"]))
 	s, c = math.sin(yaw), math.cos(yaw)
 	a, b = math.sin(pitch), math.cos(pitch)
+	sign = HorizontalSign(cam)
+	span = OrthoWidth(cam)
+	u, v, cr, sr = ImageFrame(cam)
 	return (
-		w / 2,
-		h / 2,
-		w / 2 / math.tan(math.radians(cam["hfov"]) / 2),
-		(c, 0, -s),
-		(-s * a, -b, -c * a),
+		u,
+		v,
+		w / span if span else w / 2 / math.tan(math.radians(cam["hfov"]) / 2),
+		(cr * sign * c + sr * s * a, sr * b, -cr * sign * s + sr * c * a),
+		(sr * sign * c - cr * s * a, -cr * b, -sr * sign * s - cr * c * a),
 		(s * b, -a, c * b),
 	)
 
 
 def ProjectPoint(cam, point):
+	"""将世界坐标投影到相机像素坐标。"""
 	u, v, f, right, down, forward = cameraAxes(cam)
 	rel = vectorDelta(point, cam["eye"])
 	depth = dotProduct(forward, rel)
 	if depth <= 1e-7:
 		return None
-	return [u + f * dotProduct(right, rel) / depth, v + f * dotProduct(down, rel) / depth]
+	scale = f if OrthoWidth(cam) else f / depth
+	return [u + scale * dotProduct(right, rel), v + scale * dotProduct(down, rel)]
+
+
+def CameraRay(cam, uv):
+	"""返回像素对应的世界射线原点和方向。"""
+	if not OrthoWidth(cam):
+		return cam["eye"], pixelRay(cam, uv)
+	u, v, f, right, down, forward = cameraAxes(cam)
+	dx, dy = (uv[0] - u) / f, (uv[1] - v) / f
+	origin = [z + dx * x + dy * y for x, y, z in zip(right, down, cam["eye"])]
+	return origin, forward
 
 
 def pixelRay(cam, uv):
 	u, v, f, right, down, forward = cameraAxes(cam)
+	if OrthoWidth(cam):
+		return forward
 	return [z + (uv[0] - u) * x / f + (uv[1] - v) * y / f for x, y, z in zip(right, down, forward)]
+
+
+def Calibrated(cam):
+	"""判断相机是否通过独立控制点校准。"""
+	if "fit" in cam:
+		return cam["fit"].get("status") == "passed"
+	return cam.get("calibrated") is True
 
 
 def intersectPlane(cam, uv, axis, value):
 	i = "xyz".index(axis)
-	r = pixelRay(cam, uv)
+	eye, r = CameraRay(cam, uv)
 	Check(abs(r[i]) > 1e-7, "射线与平面平行")
-	t = (value - cam["eye"][i]) / r[i]
+	t = (value - eye[i]) / r[i]
 	Check(t > 0, "平面位于相机后方")
-	return [x + t * y for x, y in zip(cam["eye"], r)]
+	return [x + t * y for x, y in zip(eye, r)]
 
 
 def PixelPos(p, size):
+	"""检查像素坐标是否位于原图范围内。"""
 	Check(IsNumberList(p, 2) and all(0 <= x <= lim for x, lim in zip(p, size)), "像素坐标无效")
 	return p
 
@@ -121,47 +172,58 @@ def vanishingPoint(segments, size, tolerance):
 def resolveAngles(data, tolerance):
 	size = data["size"]
 	Check(IsNumberList(size, 2) and all(type(v) is int and v > 0 for v in size), "缺少有效的图像像素尺寸")
+	frame = {k: data[k] for k in ("principal", "roll") if k in data}
+	u, v, cr, sr = ImageFrame(data)
 	if "angles" in data:
 		ang = data["angles"]
 		values = [ang[k] for k in ("yaw", "down", "hfov")]
 		Check(IsNumberList(values, 3) and abs(values[1]) < 90 and 1 < values[2] < 178, "相机角度无效")
-		return {"size": size, "yaw": values[0], "down": values[1], "hfov": values[2]}, {}
+		return {"size": size, "yaw": values[0], "down": values[1], "hfov": values[2], **frame}, {}
 	vp = {axis: vanishingPoint(data["lines"][axis], size, tolerance) for axis in ("x", "z")}
 	x, y1 = vp["x"]["uv"]
 	z, y2 = vp["z"]["uv"]
 	w, h = size
+	if data.get("fit_roll"):
+		Check("roll" not in data and abs(x - z) > tolerance, "自动横滚需要两个分离的消失点")
+		frame["roll"] = math.degrees(math.atan((y1 - y2) / (x - z)))
+		_, _, cr, sr = ImageFrame(dict(data, **frame))
+	x, y1 = cr * (x - u) + sr * (y1 - v), cr * (y1 - v) - sr * (x - u)
+	z, y2 = cr * (z - u) + sr * (y2 - v), cr * (y2 - v) - sr * (z - u)
 	Check(abs(y1 - y2) <= max(4 * tolerance, h * 0.035), "两组地平线不一致，请核对横滚角和坐标轴")
-	horizon = (y1 + y2 - h) / 2
-	f2 = -(x - w / 2) * (z - w / 2) - horizon**2
+	horizon = (y1 + y2) / 2
+	f2 = -x * z - horizon**2
 	Check(f2 > 0, "两条水平轴应互相垂直")
 	f = math.sqrt(f2)
 	down = math.atan2(-horizon, f)
-	yaw = math.degrees(math.atan2((w / 2 - z) * math.cos(down), f))
+	yaw = math.degrees(math.atan2(HorizontalSign(data) * -z * math.cos(down), f))
 	sign = data.get("forward_z", 1)
 	Check(sign in (-1, 1), "forward_z 只能是 1 或 -1")
 	if sign < 0:
 		yaw += 180
 	hfov = math.degrees(2 * math.atan2(w / 2, f))
 	Check(1 < hfov < 178, "视场角超出合理范围")
-	return {"size": size, "yaw": yaw, "down": math.degrees(down), "hfov": hfov}, vp
+	return {"size": size, "yaw": yaw, "down": math.degrees(down), "hfov": hfov, **frame}, vp
 
 
 def intersectRays(cam, rows):
-	# 用最小二乘估算各控制点射线的交点。
+	return RayIntersection([(row["xyz"], pixelRay(cam, row["uv"])) for row in rows])
+
+
+def RayIntersection(rays):
+	"""最小化交点到各条直线的距离平方和，退化时返回空值。"""
 	matrix = [[0.0] * 4 for _ in range(3)]
-	for row in rows:
-		r = pixelRay(cam, row["uv"])
+	for point, r in rays:
 		n = dotProduct(r, r)
 		for i in range(3):
 			for j in range(3):
 				w = (i == j) - r[i] * r[j] / n
 				matrix[i][j] += w
-				matrix[i][3] += w * row["xyz"][j]
+				matrix[i][3] += w * point[j]
 	for i in range(3):
 		k = max(range(i, 3), key=lambda j: abs(matrix[j][i]))
 		matrix[i], matrix[k] = matrix[k], matrix[i]
 		d = matrix[i][i]
-		if abs(d) < len(rows) * 1e-5:
+		if abs(d) < max(1, len(rays)) * 1e-5:
 			return None
 		matrix[i] = [v / d for v in matrix[i]]
 		for j in range(3):
@@ -171,9 +233,13 @@ def intersectRays(cam, rows):
 
 
 def FitCamera(data):
+	"""从消失线、控制点和预留点估算相机。"""
 	tol = data.get("tolerance_px", 4)
 	Check(IsNumberList([tol], 1) and tol > 0, "像素容差必须为正数")
+	Check(OrthoWidth(data) is None, "正交图请用已知跨度和朝向配置相机")
 	cam, vp = resolveAngles(data, tol)
+	if HorizontalSign(data) < 0:
+		cam["mirror_x"] = True
 	controls = data["controls"]
 	checks = data.get("checks", [])
 	Check(2 <= len(controls) <= 64, "需要 2 到 64 个世界坐标控制点")
@@ -225,6 +291,8 @@ def FitCamera(data):
 		"vanishing": vp,
 		"controls_px": errorReport(controls, e),
 		"checks_px": errorReport(checks, checkErrors),
+		"check_rms_px": round(math.sqrt(sum(v * v for v in checkErrors) / len(checks)), 4)
+		if checks and all(map(math.isfinite, checkErrors)) else None,
 		"tolerance_px": tol,
 		"outliers": [r["id"] for r, v in zip(controls, e) if v > tol],
 	}

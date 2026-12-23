@@ -13,6 +13,7 @@ from statistics import median
 if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from color import RankColors
 from evidence import CollectEvidence, CompareEvidence, EvidenceSummary
 from features import FeatureTypes
 from fuse import PixelError
@@ -20,8 +21,9 @@ from lighting import ReviewLighting
 from materials import ParseBlock
 from measure import NewPlaneMap
 from plan_io import Check, IsNumberList, ReadJSON, WriteJSON
-from registry import BlockRegistry, IsHalfSlab
+from registry import BlockRegistry, FindBlocks, IsHalfSlab
 from site_scale import LayoutSite
+from samples import LoadSamples
 
 visibleStates = {
 	"weirdo_direction", "upside_down_bit", "pillar_axis", "facing_direction", "direction",
@@ -119,7 +121,25 @@ def materialHints(item):
 	]
 
 
+def matchSurface(item):
+	match = item.get("match")
+	if match is None:
+		return None
+	keys = {"role", "shape", "family", "facing", "stage", "waxed"}
+	Check(isinstance(match, dict) and match and set(match) <= keys, "材质筛选字段无效")
+	Check(all(hasText(value) for key, value in match.items() if key != "waxed"), "材质特征无效")
+	return {row["name"]: row["states"] for row in FindBlocks(**match)}
+
+
+def fitsSurface(block, matches):
+	if block["name"] not in matches:
+		return False
+	states = block.get("states", {})
+	return all(states.get(k) == v for k, v in matches[block["name"]].items())
+
+
 def identifyBlock(item, groups):
+	matches = matchSurface(item)
 	rows = []
 	blocks = []
 	names = defaultdict(list)
@@ -136,7 +156,9 @@ def identifyBlock(item, groups):
 		block, reason = parseCandidate(obs["block"]) if obs.get("block") is not None else (None, "unknown")
 		for alt in obs.get("alternatives", []):
 			parseCandidate(alt)
-		if block and not set(cues) - {"color", "lighting"}:
+		if block and matches is not None and not fitsSurface(block, matches):
+			reason = "feature_mismatch"
+		elif block and not set(cues) - {"color", "lighting"}:
 			reason = "color_only"
 		elif block and confidence == "low":
 			reason = "weak"
@@ -166,13 +188,21 @@ def identifyBlock(item, groups):
 		Check(hasText(fallback["reason"]), "缺少近似材质的选择依据")
 		selected, problem = parseCandidate(fallback["block"])
 		Check(problem != "missing_state", "近似材质应明确方块状态")
+		Check(matches is None or fitsSurface(selected, matches), "近似材质与构件特征不符")
 		result["assumption"] = fallback["reason"]
+	if matches is not None:
+		result["candidates"] = [{"name": n, "states": matches[n]} for n in sorted(matches)[:32]]
+		result["candidate_count"] = len(matches)
+		result["feature_review"] = not matches or any(r["excluded"] == "feature_mismatch" for r in rows)
 	if review or (
 		result["status"] in ("uncertain", "conflict")
 		and any(row.get("light") not in (None, "lit") for row in rows)
 	):
 		result["light_review"] = True
 	result["selected"] = selected
+	for row in rows:
+		if "rgb" in row:
+			RankColors(row, item, BlockRegistry)
 	return result
 
 
@@ -344,6 +374,7 @@ def resolveTreeForm(item, groups):
 
 
 def SurveyViews(data):
+	"""汇总材质、光照、格距和构件观察。"""
 	groups = data.get("groups", {})
 	Check(all(hasText(k) and hasText(v) for k, v in groups.items()), "视角分组无效")
 	Check(data.get("surfaces"), "没有表面材质")
@@ -393,6 +424,7 @@ def SurveyViews(data):
 		k
 		for k, v in surfaces.items()
 		if v["status"] in ("uncertain", "conflict")
+		or v.get("feature_review")
 		or v.get("light_review")
 		or any(d["dissent"] or d["conflicting_groups"] for d in (v, v["identity"]))
 	]
@@ -413,6 +445,7 @@ def SurveyViews(data):
 
 
 def BuildPlanes(data, report):
+	"""将校正的平面和格距转换为融合标注。"""
 	planes = []
 	for view in data.get("planes", []):
 		if not view.get("points"):
@@ -438,7 +471,130 @@ def BuildPlanes(data, report):
 	return {"planes": planes}
 
 
+def bindSite(plan, site):
+	Check(site["status"] == "ready", "场地标尺存在冲突，无法绑定")
+
+	def checkTarget(target, size):
+		Check(
+			isinstance(target, list) and len(target) in (2, 3) and [target[0], target[-1]] == size,
+			"场地或分区尺寸已变化，请从原模板重新绑定",
+		)
+
+	checkTarget(plan.setdefault("site_target", site["size"]), site["size"])
+	for label, size in site["group_targets"].items():
+		checkTarget(plan.setdefault("group_targets", {}).setdefault(label, size), size)
+	if site["basis"] == "design":
+		for row in site["references"]:
+			if row["fitted"] or (
+				row["kind"] == "minimum" and site["raised_to_minimum"] and row["scale"] == site["scale"]
+			):
+				plan.setdefault("inference_notes", []).append(row["note"])
+
+
+def bindCheckpoints(plan, resolveMarker):
+	if "spawn" in plan:
+		plan["spawn"] = resolveMarker(plan["spawn"])
+	if "checkpoints" in plan:
+		plan["checkpoints"] = list(map(resolveMarker, plan["checkpoints"]))
+
+	for row in plan.get("quality", {}).get("routes", []):
+		if "start" in row:
+			row["start"] = resolveMarker(row["start"])
+		row["goals"] = list(map(resolveMarker, row["goals"]))
+	for row in plan.get("quality", {}).get("rooms", []):
+		row["entry"] = resolveMarker(row["entry"])
+	for name in ("lights", "landmarks"):
+		for row in plan.get("quality", {}).get(name, []):
+			row["pos"] = resolveMarker(row["pos"])
+
+
+def bindEvidence(part, report):
+	key = part["evidence"]
+	rec = report.get("components", {}).get(key)
+	Check(rec and rec["status"] != "conflict", f"构件 {key} 缺失或有冲突")
+	if "observed_value" in part:
+		Check(part["observed_value"] == rec["value"], f"构件 {key} 的观测值已变化")
+	part["observed_value"] = rec["value"]
+
+
+def bindTree(part, report, plan, noted):
+	kind = part.get("type")
+	ident = part.get("tree_id")
+	Check(hasText(ident) and ident in report.get("trees", {}), "树木或林地缺少有效的 tree_id")
+	rec = report["trees"][ident]
+	Check(rec["selected"], f"树木 {ident} 的观测或推断不足")
+	Check(
+		rec["selected"] != "decorative" or kind == "custom_tree",
+		f"装饰树 {ident} 缺少枝干和树冠设计",
+	)
+	if ident not in noted and "assumption" in rec:
+		plan.setdefault("inference_notes", []).append(f"{ident}: {rec['assumption']}")
+		noted.add(ident)
+
+
+def bindBlockState(block, report):
+	# 材质已确认而朝向等状态待定时，由模板补齐状态。
+	alias = block["name"]
+	rec = report["surfaces"].get(alias[1:])
+	Check(
+		rec and rec["identity"]["selected"] and rec["status"] == "uncertain",
+		f"材质 {alias} 需要已确认名称且状态待定",
+	)
+	block["name"] = rec["identity"]["selected"]
+	Check(
+		block.get("states") and parseCandidate(block)[1] is None, f"请补全材质 {alias} 的方块状态"
+	)
+
+
+def bindPartPosition(part, site, resolveMarker):
+	if part.get("type") == "room":
+		part["entry"] = resolveMarker(part["entry"])
+		if "keep" in part:
+			part["keep"] = list(map(resolveMarker, part["keep"]))
+	for key in ("pos", "center", "origin"):
+		if key in part:
+			part[key] = resolveMarker(part[key])
+	for key in ("from", "to"):
+		ref = part.get(key)
+		if isinstance(ref, dict) and "zone" in ref:
+			Check(site and ref["zone"] in site["zones"], f"未知的场地区域 {ref['zone']}")
+			Check(set(ref) == {"zone", "y"} and type(ref["y"]) is int, "区域角点应包含 zone 和整数 y")
+			x, z = site["zones"][ref["zone"]][key]
+			part[key] = [x, ref["y"], z]
+
+
+def partMaterials(part):
+	kind = part.get("type")
+	if kind == "road" and "grade" in part:
+		yield part["grade"]["fill"]
+	if kind == "pattern":
+		legend = part.get("legend")
+		Check(isinstance(legend, dict), "图案需要 legend 材质表")
+		yield from legend.values()
+	if kind == "facade":
+		for row in part.get("panels", []):
+			for field in ("wall", "glass", "trim", "mullion", "canopy", "infill"):
+				yield row.get(field)
+	if kind == "room":
+		yield from part.get("furniture", {}).values()
+	if kind in FeatureTypes:
+		for field in (
+			"frame", "wall", "glass", "trim", "mullion", "ridge", "cover", "gable",
+			"surface", "rock", "bank", "water", "curb", "stripe", "base", "pole",
+			"beam", "visor", "light", "seat", "panel",
+		):
+			yield part.get(field)
+	if kind == "custom_tree":
+		for crown in part.get("crowns", []):
+			Check(isinstance(crown, dict), "树冠缺少 at 或 radii")
+			yield crown.get("leaves")
+	for field in ("block", "under", "accent", "trunk", "leaves"):
+		yield part.get(field)
+	yield from part.get("mix", {})
+
+
 def BindTemplate(template, report):
+	"""把选定材质及场地坐标绑定到建筑方案。"""
 	plan = deepcopy(template)
 	palette = plan.setdefault("palette", {})
 	used = set()
@@ -452,22 +608,7 @@ def BindTemplate(template, report):
 	if "components" in report:
 		plan["evidence_summary"] = EvidenceSummary(report["components"])
 	if site:
-		Check(site["status"] == "ready", "场地标尺存在冲突，无法绑定")
-		Check(
-			plan.setdefault("site_target", site["size"]) == site["size"],
-			"site_target 已变化，请从原模板重新绑定",
-		)
-		if site["group_targets"]:
-			Check(
-				plan.setdefault("group_targets", site["group_targets"]) == site["group_targets"],
-				"group_targets 已变化，请从原模板重新绑定",
-			)
-		if site["basis"] == "design":
-			for row in site["references"]:
-				if row["fitted"] or (
-					row["kind"] == "minimum" and site["raised_to_minimum"] and row["scale"] == site["scale"]
-				):
-					plan.setdefault("inference_notes", []).append(row["note"])
+		bindSite(plan, site)
 
 	def resolveMarker(ref):
 		if not isinstance(ref, dict) or "site_point" not in ref:
@@ -480,107 +621,16 @@ def BindTemplate(template, report):
 		x, z = site["points"][name]
 		return [x, ref["y"], z]
 
-	if "spawn" in plan:
-		plan["spawn"] = resolveMarker(plan["spawn"])
-	if "checkpoints" in plan:
-		plan["checkpoints"] = list(map(resolveMarker, plan["checkpoints"]))
-
-	for row in plan.get("quality", {}).get("routes", []):
-		if "start" in row:
-			row["start"] = resolveMarker(row["start"])
-		row["goals"] = list(map(resolveMarker, row["goals"]))
-	for name in ("lights", "landmarks"):
-		for row in plan.get("quality", {}).get(name, []):
-			row["pos"] = resolveMarker(row["pos"])
-
 	def bindPart(part):
-		kind = part.get("type")
 		if "evidence" in part:
-			key = part["evidence"]
-			rec = report.get("components", {}).get(key)
-			Check(rec and rec["status"] != "conflict", f"构件 {key} 缺失或有冲突")
-			if "observed_value" in part:
-				Check(part["observed_value"] == rec["value"], f"构件 {key} 的观测值已变化")
-			part["observed_value"] = rec["value"]
-		if kind == "road" and "grade" in part:
-			fill = part["grade"]["fill"]
-			if isinstance(fill, str) and fill.startswith("$"):
-				used.add(fill)
-		if kind == "pattern":
-			legend = part.get("legend")
-			Check(isinstance(legend, dict), "图案需要 legend 材质表")
-			for key in legend.values():
-				if isinstance(key, str) and key.startswith("$"):
-					used.add(key)
-		if kind in FeatureTypes:
-			for field in (
-				"frame",
-				"wall",
-				"glass",
-				"trim",
-				"mullion",
-				"ridge",
-				"cover",
-				"gable",
-				"surface",
-				"rock",
-				"bank",
-				"water",
-				"curb",
-				"stripe",
-			):
-				key = part.get(field)
-				if isinstance(key, str) and key.startswith("$"):
-					used.add(key)
-		for key in ("pos", "center", "origin"):
-			if key in part:
-				part[key] = resolveMarker(part[key])
-		for key in ("from", "to"):
-			ref = part.get(key)
-			if isinstance(ref, dict) and "zone" in ref:
-				Check(site and ref["zone"] in site["zones"], f"未知的场地区域 {ref['zone']}")
-				Check(set(ref) == {"zone", "y"} and type(ref["y"]) is int, "区域角点应包含 zone 和整数 y")
-				x, z = site["zones"][ref["zone"]][key]
-				part[key] = [x, ref["y"], z]
-		if kind in ("tree", "grove", "custom_tree") and (report.get("trees") or "tree_id" in part):
-			ident = part.get("tree_id")
-			Check(hasText(ident) and ident in report.get("trees", {}), "树木或林地缺少有效的 tree_id")
-			rec = report["trees"][ident]
-			Check(rec["selected"], f"树木 {ident} 的观测或推断不足")
-			Check(
-				rec["selected"] != "decorative" or kind == "custom_tree",
-				f"装饰树 {ident} 缺少枝干和树冠设计",
-			)
-			if ident not in noted and "assumption" in rec:
-				plan.setdefault("inference_notes", []).append(f"{ident}: {rec['assumption']}")
-				noted.add(ident)
-		if kind == "custom_tree":
-			for crown in part.get("crowns", []):
-				Check(isinstance(crown, dict), "树冠缺少 at 或 radii")
-				key = crown.get("leaves")
-				if isinstance(key, str) and key.startswith("$"):
-					used.add(key)
+			bindEvidence(part, report)
+		bindPartPosition(part, site, resolveMarker)
+		if part.get("type") in ("tree", "grove", "custom_tree") and (report.get("trees") or "tree_id" in part):
+			bindTree(part, report, plan, noted)
 		block = part.get("block")
 		if isinstance(block, dict) and str(block.get("name", "")).startswith("$"):
-			alias = block["name"]
-			rec = report["surfaces"].get(alias[1:])
-			Check(
-				rec and rec["identity"]["selected"] and rec["status"] == "uncertain",
-				f"材质 {alias} 需要已确认名称且状态待定",
-			)
-			block["name"] = rec["identity"]["selected"]
-			Check(
-				block.get("states") and parseCandidate(block)[1] is None, f"请补全材质 {alias} 的方块状态"
-			)
-
-		for key in [
-			part.get("block"),
-			part.get("under"),
-			part.get("accent"),
-			part.get("trunk"),
-			part.get("leaves"),
-			*part.get("mix", {}),
-		]:
+			bindBlockState(block, report)
+		for key in partMaterials(part):
 			if isinstance(key, str) and key.startswith("$"):
 				used.add(key)
 		for child in part.get("parts", []):
@@ -588,6 +638,7 @@ def BindTemplate(template, report):
 		if "part" in part:
 			bindPart(part["part"])
 
+	bindCheckpoints(plan, resolveMarker)
 	for part in plan.get("parts", []) + plan.get("blocks", []):
 		bindPart(part)
 	for key in sorted(used):
@@ -616,6 +667,7 @@ def main():
 	args = parser.parse_args()
 	Check(bool(args.template) == bool(args.plan), "--template 和 --plan 需同时指定")
 	data = ReadJSON(args.input)
+	LoadSamples(data, args.input.parent)
 	report = SurveyViews(data)
 	if args.previous:
 		old = ReadJSON(args.previous)

@@ -1,3 +1,3 @@
 interface:
   display_name: "Minecraft 建筑重建"
-  short_description: "建筑参考图测量、多视角校准、室内规划与基岩版世界生成"
+  short_description: "逐图同机位复核建筑、修正差异、规划室内并导出基岩版世界"

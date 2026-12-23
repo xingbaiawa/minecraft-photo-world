@@ -4,22 +4,29 @@ from build_helper import AddPos, BlockPos, DrawPart
 from features import ExpandFeature, FeatureTypes
 from materials import NewBlockMixer, ParseBlock
 from plan_io import Check
-from site_scale import MeasureGroups
+from rooms import FurnishRoom
+from site_scale import BuildingTargets, MeasureGroups
 from vegetation import PlantTrees
 
 
 def ResolveMaterial(key, palette):
+	"""解析方块别名并规范化其状态。"""
 	v = palette.get(key, key) if isinstance(key, str) else key
 	block = ParseBlock(v)
 	return block["name"], tuple(sorted(block.get("states", {}).items()))
 
 
-class buildTask:
+class BuildTask:
+	"""维护一次方案编译中的方块、分区与种植状态。"""
+
 	def __init__(self, plan, targets):
 		self.blocks = {}
 		self.planting = []
 		self.palette = plan.get("palette", {})
-		self.targets = targets
+		self.layout = plan.get("building_layout")
+		if plan.get("exact_size"):
+			Check("site_target" in plan, "精确尺寸缺少 site_target")
+		self.targets = BuildingTargets(plan, targets)
 		self.owners = {}
 		self.label = None
 		self.materials = {}
@@ -83,6 +90,12 @@ class buildTask:
 
 	def expandPart(self, p, offset=(0, 0, 0)):
 		kind = p.get("type", "box")
+		if kind == "room":
+			if self.layout:
+				Check(self.label in self.layout, "自动布置的房间应归入对应建筑")
+				Check(not self.layout[self.label].get("interior_views"), f"{self.label} 有室内参考图，需按图逐件布置")
+			FurnishRoom(self, p, offset)
+			return
 		if kind in FeatureTypes:
 			for child in ExpandFeature(p):
 				self.expandPart(child, offset)
@@ -104,29 +117,69 @@ class buildTask:
 			stops.extend(route["goals"])
 			if "start" in route:
 				stops.append(route["start"])
+		for row in plan.get("quality", {}).get("rooms", []):
+			stops.append(row["entry"])
+			planting.append(({"type": "plant_clearance"}, BlockPos(row["from"]), BlockPos(row["to"])))
 		for row in plan.get("quality", {}).get("passages", []):
 			planting.append(({"type": "plant_clearance"}, BlockPos(row["from"]), BlockPos(row["to"])))
 		protected = {(x, y + j, z) for x, y, z in map(BlockPos, stops) for j in range(-1, 3)}
 		PlantTrees(self.blocks, planting, protected, self.resolveBlock, vegetationReport)
 
 
-def CompilePlan(plan, vegetationReport=None, groupReport=None):
-	"""CompilePlan 展开方案并按最终占用位置统计各分区的尺寸。"""
-	targets = plan.get("group_targets", {}) if groupReport is not None else {}
-	task = buildTask(plan, targets)
-	tracked = set()
-	for part in plan.get("parts", []) + plan.get("blocks", []):
+def expandParts(task, parts, tracked):
+	for part in parts:
 		label = part.get("label") if part.get("type") == "group" else None
-		if targets and label in targets:
+		if task.layout and part.get("type") == "group":
+			role = part.get("role")
+			Check(role in ("building", "site"), "有建筑清单时，请标记顶层分组用途")
+			Check((label in task.layout) == (role == "building"), f"{label} 与建筑清单不符")
+			if role == "building":
+				Check(part.get("count", 1) == 1, f"{label} 应逐栋登记")
+				Check(part.get("front") == task.layout[label]["front"], f"{label} 主立面方向与清单不符")
+		if task.targets and label in task.targets:
 			Check(label not in tracked, f"分区名称 {label} 重复")
 			tracked.add(label)
 		task.label = label
 		task.expandPart(part)
+
+
+def finishPlan(task, plan, vegetationReport, groupReport):
+	targets = task.targets
 	if targets:
-		groupReport.update(MeasureGroups(task.owners, targets))
+		measured = MeasureGroups(task.owners, targets, task.layout)
+		if groupReport is not None:
+			groupReport.update(measured)
 		task.owners.clear()
 	if task.planting:
 		task.plant(plan, vegetationReport)
 	Check(len(task.blocks) <= 8000000, "非空气方块数量超过 800 万")
 	Check(task.blocks, "方案内没有非空气方块")
 	return task.blocks
+
+
+def CompilePlan(plan, vegetationReport=None, groupReport=None):
+	"""展开方案并按最终占用位置统计各分区的尺寸。"""
+	targets = plan.get("group_targets", {}) if groupReport is not None else {}
+	task = BuildTask(plan, targets)
+	expandParts(task, plan.get("parts", []) + plan.get("blocks", []), set())
+	return finishPlan(task, plan, vegetationReport, groupReport)
+
+
+def NewGroupCompiler(plan, index):
+	"""固定前段，候选组及之后的覆盖、挖空和种植按原顺序重放。"""
+	targets = plan.get("group_targets", {})
+	prefix = BuildTask(plan, targets)
+	tracked = set()
+	expandParts(prefix, plan["parts"][:index], tracked)
+	suffix = plan["parts"][index + 1 :] + plan.get("blocks", [])
+
+	def compileGroup(group, report):
+		task = BuildTask(plan, targets)
+		task.blocks = prefix.blocks.copy()
+		task.owners = prefix.owners.copy()
+		task.planting = prefix.planting.copy()
+		task.materials = prefix.materials.copy()
+		expandParts(task, [group, *suffix], tracked.copy())
+		return finishPlan(task, plan, None, report)
+
+	return compileGroup

@@ -6,10 +6,11 @@ from struct import pack
 
 from materials import BlockColors
 
-PreviewColors = BlockColors.copy()
+PreviewColors = dict(BlockColors, fern="56803b")
 
 
 def WritePNG(path, w, h, data):
+	"""将 RGB 像素写入无依赖 PNG 文件。"""
 	def pngChunk(t, b):
 		return pack(">I", len(b)) + t + b + pack(">I", zlib.crc32(t + b))
 
@@ -22,6 +23,7 @@ def WritePNG(path, w, h, data):
 
 
 def RenderViews(folder, name, blocks, bounds, plan):
+	"""输出正立面、楼层切片和等轴测预览。"""
 	colors = {**PreviewColors, **plan.get("colors", {})}
 	(a, b, c), (d, e, f) = bounds
 

@@ -4,14 +4,16 @@ import argparse
 import sys
 from collections import Counter, deque
 from itertools import product
+from math import atan2, degrees, floor, hypot
 from pathlib import Path
 
 if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from materials import FlowerColors
-from plan_io import Check, ReadJSON, WriteJSON
+from plan_io import Check, IsNumberList, ReadJSON, WriteJSON
 from registry import BlockRegistry, Lanterns
+from rooms import RoomAccess
 from site_scale import CheckSiteSize
 from support import CheckSupport
 
@@ -44,12 +46,14 @@ def checkPos(p):
 
 
 def CheckRegion(spec):
+	"""校验并规范化闭区间检查范围。"""
 	a, b = map(checkPos, (spec["from"], spec["to"]))
 	Check(all(x <= y for x, y in zip(a, b)), "区域角点应按各轴从小到大排列")
 	return a, b
 
 
 def InRegion(pos, box):
+	"""判断坐标是否落在指定闭区间内。"""
 	return all(a <= x <= b for a, x, b in zip(box[0], pos, box[1]))
 
 
@@ -94,9 +98,12 @@ def FindUnreachable(blocks, start, goals, strict, avoid=()):
 		pending.discard((x, y, z))
 		for direction, (dx, dz) in enumerate(moveDirs):
 			a, c = x + dx, z + dz
+			# 同高已走过时，相邻上下格分别被脚下支撑和净空排除。
+			if (a, y, c) in seen:
+				continue
 			for dy in (0, 1, -1):
 				pos = (a, y + dy, c)
-				if pos in seen or not canStand(blocks, pos, strict) or any(InRegion(pos, r) for r in avoid):
+				if pos in seen or not canStand(blocks, pos, strict) or (avoid and any(InRegion(pos, r) for r in avoid)):
 					continue
 				if dy:
 					if isSolid(blocks, (x, y + 2, z) if dy > 0 else (a, y + 1, c)):
@@ -113,10 +120,13 @@ def FindUnreachable(blocks, start, goals, strict, avoid=()):
 							continue
 				seen.add(pos)
 				queue.append(pos)
+				if not dy:
+					break
 	return pending
 
 
 def ResolveSpawn(blocks, plan):
+	"""选择并校验可站立的出生点。"""
 	if "spawn" in plan:
 		start = checkPos(plan["spawn"])
 	else:
@@ -159,8 +169,31 @@ def blockLightAt(blocks, start):
 	return best
 
 
-def checkRooms(blocks, spec, start):
+def landmarkSight(blocks, pos, eye):
+	"""从指定视点检查目标格中心的首个命中，适用于灯片和标志正面。"""
+	from camera import NewRayTracer
+
+	Check(IsNumberList(eye, 3), "视点应为三个世界坐标")
+	dx, dy, dz = [n + 0.5 - a for n, a in zip(pos, eye)]
+	distance = hypot(dx, dy, dz)
+	Check(0 < distance <= 2047, "可见性目标应在视点前方 2047 格内")
+	Check(tuple(map(floor, eye)) not in blocks, "视点所在格应为空气")
+	cam = {
+		"eye": eye, "size": [1, 1], "hfov": 60, "far": distance + 1,
+		"yaw": degrees(atan2(dx, dz)), "down": degrees(atan2(-dy, hypot(dx, dz))),
+	}
+	hit = NewRayTracer(blocks, cam)(0.5, 0.5)
+	return {"eye": eye, "hit": hit[2] if hit else None, "block": hit[0] if hit else "air"}
+
+
+def checkRooms(blocks, spec, start, unreachable):
 	results = []
+	rooms = [RoomAccess(blocks, row, checkPos, canStand) for row in spec.get("rooms", [])]
+	if rooms:
+		for room in rooms:
+			room["connected"] = room["entry"] not in unreachable
+			room["passed"] &= room["connected"]
+			results.append(room)
 	for row in spec.get("passages", []):
 		lo, hi = CheckRegion(row)
 		size = [y - x + 1 for x, y in zip(lo, hi)]
@@ -181,9 +214,11 @@ def checkRooms(blocks, spec, start):
 		source = checkPos(row.get("start", start))
 		goals = list(map(checkPos, row["goals"]))
 		Check(goals, "路线缺少目标点")
-		missed = FindUnreachable(
-			blocks, source, goals, True, [CheckRegion(r) for r in row.get("avoid", [])]
-		)
+		avoid = [CheckRegion(r) for r in row.get("avoid", [])]
+		if source == start and not avoid:
+			missed = unreachable.intersection(goals)
+		else:
+			missed = FindUnreachable(blocks, source, goals, True, avoid)
 		results.append({"kind": "route", "id": row["id"], "passed": not missed, "missed": sorted(missed)})
 	for row in spec.get("lights", []):
 		limit = row.get("minimum", 1)
@@ -225,6 +260,13 @@ def checkRooms(blocks, spec, start):
 				"passed": ok,
 			}
 		)
+		if "visible_from" in row:
+			eyes = row["visible_from"]
+			Check(isinstance(eyes, list) and 1 <= len(eyes) <= 64 and "air" not in row["expect"],
+				"可见性核查需要 1 至 64 个视点和实体目标")
+			sights = [landmarkSight(blocks, p, eye) for eye in eyes]
+			results[-1]["sightlines"] = sights
+			results[-1]["passed"] &= all(s["hit"] == p for s in sights)
 	ids = [r["id"] for r in results]
 	Check(
 		all(isinstance(k, str) and k for k in ids) and len(set(ids)) == len(ids), "检查项编号不能为空或重复"
@@ -233,16 +275,23 @@ def checkRooms(blocks, spec, start):
 
 
 def CheckQuality(blocks, plan, start=None, structure=None):
+	"""检查通行、照明、构件与存档结构。"""
 	start = start or ResolveSpawn(blocks, plan)
 	spec = plan.get("quality", {})
-	keys = {"passages", "routes", "lights", "landmarks", "strict"}
+	keys = {"passages", "routes", "lights", "landmarks", "rooms", "strict"}
 	Check(
 		isinstance(spec, dict) and set(spec) <= keys and type(spec.get("strict", False)) is bool,
 		"存在未知或无效的质量检查参数",
 	)
 	goals = set(map(checkPos, plan.get("checkpoints", [])))
-	missed = FindUnreachable(blocks, start, goals, True)
-	checks = checkRooms(blocks, spec, start)
+	# 同一出生点的无禁区路线和各房间入口共享一次搜索。
+	targets = goals.union(checkPos(row["entry"]) for row in spec.get("rooms", []))
+	for row in spec.get("routes", []):
+		if not row.get("avoid") and checkPos(row.get("start", start)) == start:
+			targets.update(map(checkPos, row["goals"]))
+	unreachable = FindUnreachable(blocks, start, targets, True)
+	missed = goals & unreachable
+	checks = checkRooms(blocks, spec, start, unreachable)
 	health = CheckSupport(blocks) if structure is None else structure
 	issues = [r["id"] for r in checks if not r["passed"]]
 	good = canStand(blocks, start)
@@ -295,6 +344,7 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 
 
 def ValidateQuality(plan, report):
+	"""按方案的严格级别验证检查结果。"""
 	if plan.get("quality", {}).get("strict"):
 		Check(
 			report["strict_spawn"]
@@ -303,6 +353,32 @@ def ValidateQuality(plan, report):
 			and not report["structure"]["missing_supports"],
 			f"验收未通过，免跳未达点 {report['no_jump']['missed'][:10]}，失败项 {report['failed']}。详情见 quality.py 的报告",
 		)
+
+
+def AuditPlan(blocks, plan, groups, verified=False):
+	"""在已编译方块上汇总完整质量验收。"""
+	plannedStart = ResolveSpawn(blocks, plan)
+	result = CheckQuality(blocks, plan, plannedStart)
+	if "building_layout" in plan:
+		from layout import LayoutReport
+
+		result["layout"] = LayoutReport(plan)
+		if result["layout"]["overlaps"]:
+			result["warnings"].append("footprint_overlap")
+			result["status"] = "review"
+	result["world_matches_plan"] = True if verified else None
+	bounds = [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
+	result["bounds"] = bounds
+	dimensions = [*groups.values()]
+	if groups:
+		result["group_sizes"] = groups
+	if "site_target" in plan:
+		result["site_size"] = CheckSiteSize(bounds, plan["site_target"], plan.get("exact_size", False))
+		dimensions.append(result["site_size"])
+	if any(not item["passed"] for item in dimensions):
+		result["warnings"].append("dimensions")
+		result["status"] = "review"
+	return result
 
 
 def main():
@@ -317,25 +393,11 @@ def main():
 	plan = ReadJSON(args.plan)
 	groups = {}
 	blocks = CompilePlan(plan, groupReport=groups)
-	plannedStart = ResolveSpawn(blocks, plan)
 	if args.world:
 		decoded, _ = ReadMCWorld(args.world)
 		Check(decoded == blocks, "存档选区与方案不一致")
-		blocks = decoded
 		del decoded
-	result = CheckQuality(blocks, plan, plannedStart)
-	result["world_matches_plan"] = True if args.world else None
-	bounds = [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
-	result["bounds"] = bounds
-	dimensions = [*groups.values()]
-	if groups:
-		result["group_sizes"] = groups
-	if "site_target" in plan:
-		result["site_size"] = CheckSiteSize(bounds, plan["site_target"])
-		dimensions.append(result["site_size"])
-	if any(not item["passed"] for item in dimensions):
-		result["warnings"].append("dimensions")
-		result["status"] = "review"
+	result = AuditPlan(blocks, plan, groups, bool(args.world))
 	WriteJSON(args.report, result)
 	print(result["status"], result["no_jump"], result["failed"])
 	Check("dimensions" not in result["warnings"], "场地或分区尺寸不符")

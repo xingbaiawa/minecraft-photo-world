@@ -100,6 +100,7 @@ def fitSiteScale(references, scales, diagonal):
 
 
 def LayoutSite(site, scales):
+	"""拟合总图尺寸并给出场地区域坐标。"""
 	Check(("extent" in site) != ("bounds" in site), "需要场地范围或旧存档边界")
 	previous = "bounds" in site
 	if previous:
@@ -170,31 +171,74 @@ def LayoutSite(site, scales):
 	return report
 
 
-def CheckSiteSize(bounds, target):
-	"""占地包含两端方块，允许少量收边和取整误差。"""
-	actual = [bounds[1][i] - bounds[0][i] + 1 for i in (0, 2)]
-	Check(isIntList(target, 2) and min(target) > 0, "site_target 应为宽度和进深")
+def CheckSiteSize(bounds, target, exact=False):
+	"""占地包含两端方块。近似目标允许少量收边和取整误差。"""
+	Check((isIntList(target, 2) or isIntList(target, 3)) and min(target) > 0, "尺寸应为 XZ 或 XYZ")
+	axes = (0, 2) if len(target) == 2 else (0, 1, 2)
+	Check(type(exact) is bool, "精确尺寸开关应为布尔值")
+	actual = [bounds[1][i] - bounds[0][i] + 1 for i in axes]
 	delta = [a - t for a, t in zip(actual, target)]
 	return {
 		"actual": actual,
 		"target": target,
 		"delta": delta,
-		"passed": all(abs(d) <= (0 if t < 5 else max(1, round(0.02 * t))) for d, t in zip(delta, target)),
+		"passed": all(abs(d) <= (0 if exact or t < 5 else max(1, round(0.02 * t))) for d, t in zip(delta, target)),
 	}
 
 
-def MeasureGroups(owners, targets):
+def BuildingTargets(plan, targets):
+	"""从定稿总图提取每栋房屋的范围，和常规分区共用一次落块统计。"""
+	if "building_layout" not in plan:
+		return targets
+	layout = plan["building_layout"]
+	Check(isinstance(layout, dict) and layout, "建筑清单不能为空")
+	views = {v["id"] if isinstance(v, dict) else v for v in plan.get("views", [])}
+	quality = plan.get("quality", {})
+	marks = {p["id"]: p for p in quality.get("landmarks", [])}
+	result = targets.copy()
+	for name, row in layout.items():
+		Check(isinstance(name, str) and name.strip() and isinstance(row, dict), "建筑需要独立编号及范围")
+		box = row.get("bounds")
+		Check(
+			isinstance(box, list) and len(box) == 2 and all(isIntList(p, 2) for p in box)
+			and all(a <= b for a, b in zip(*box)), f"{name} 平面边界无效",
+		)
+		Check(row.get("front") in ("north", "south", "east", "west", "unknown"), f"{name} 主立面方向无效")
+		front = row["front"]
+		if front != "unknown":
+			mark = marks.get(row.get("front_mark"))
+			Check(quality.get("strict") is True and mark and isIntList(mark.get("pos"), 3),
+				f"{name} 需要严格验收和主立面地标")
+			x, _, z = mark["pos"]
+			(a, b), (c, d) = box
+			side = {"north": z - b, "south": d - z, "west": x - a, "east": c - x}
+			Check(min(side.values()) >= 0 and side[front] == min(side.values()), f"{name} 地标不在主立面一侧")
+		inside = row.get("interior_views", [])
+		Check(isinstance(inside, list) and all(k in views for k in inside), f"{name} 室内图编号无效")
+		size = [b - a + 1 for a, b in zip(*box)]
+		target = result.setdefault(name, size)
+		Check((isIntList(target, 2) or isIntList(target, 3)) and [target[0], target[-1]] == size,
+			f"{name} 分区尺寸与建筑清单不符")
+	return result
+
+
+def MeasureGroups(owners, targets, layout=None):
 	"""后续图元可能覆盖前面的分区，只统计最终保留的结构方块。"""
 	boxes = {}
 	for pos, label in owners.items():
 		if label not in boxes:
 			boxes[label] = [list(pos), list(pos)]
 		lo, hi = boxes[label]
-		for axis in (0, 2):
+		for axis in range(3):
 			lo[axis] = min(lo[axis], pos[axis])
 			hi[axis] = max(hi[axis], pos[axis])
 	results = {}
 	for label, target in targets.items():
 		Check(label in boxes, f"分组 {label} 没有保留的结构方块")
 		results[label] = CheckSiteSize(boxes[label], target)
+		if layout and label in layout:
+			actual = [[x, z] for x, _, z in boxes[label]]
+			expected = layout[label]["bounds"]
+			Check(actual == expected, f"{label} 实际范围 {actual}，参考范围 {expected}")
+			results[label].update(bounds=actual, front=layout[label]["front"])
 	return results

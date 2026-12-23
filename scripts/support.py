@@ -2,7 +2,6 @@
 
 import argparse
 import sys
-from collections import deque
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -33,35 +32,51 @@ def checkDoor(blocks, pos, name, states):
 	return None
 
 
+def connectedParts(blocks):
+	"""一列用高度位图记录，连续区间沿四邻列扩展。"""
+	columns = {}
+	for x, y, z in blocks:
+		key = x, z
+		columns[key] = columns.get(key, 0) | (1 << (y + 64))
+
+	for (x0, z0), bits in columns.items():
+		while bits:
+			queue = [(x0, z0, bits & -bits)]
+			minX = maxX = x0
+			minZ = maxZ = z0
+			minY, maxY = 384, -1
+			size = 0
+			while queue:
+				x, z, contact = queue.pop()
+				mask = columns[x, z]
+				common = mask & contact
+				while common:
+					bit = common & -common
+					lo = (bit - 1) & ~mask
+					start = lo.bit_length()
+					end = ((mask + bit) & ~mask).bit_length() - 1
+					run = (1 << end) - (1 << start)
+					mask ^= run
+					columns[x, z] = mask
+					size += end - start
+					minX, maxX = min(minX, x), max(maxX, x)
+					minZ, maxZ = min(minZ, z), max(maxZ, z)
+					minY, maxY = min(minY, start), max(maxY, end - 1)
+					for a, b in ((x-1, z), (x+1, z), (x, z-1), (x, z+1)):
+						touch = columns.get((a, b), 0) & run
+						if touch:
+							queue.append((a, b, touch))
+					common = mask & contact
+			yield size, [minX, minY - 64, minZ], [maxX, maxY - 64, maxZ]
+			bits = columns[x0, z0]
+
+
 def CheckSupport(blocks, limit=20):
-	# 以最大连通体为基准统计其余结构，与绝对高度无关。
-	remaining = set(blocks)
+	"""检查附着方块支撑及孤立结构。"""
 	largest = None
 	extras = []
 	count = detached = 0
-	while remaining:
-		first = remaining.pop()
-		q = deque([first])
-		low, high = list(first), list(first)
-		size = 0
-		while q:
-			x, y, z = q.popleft()
-			size += 1
-			for i, v in enumerate((x, y, z)):
-				low[i] = min(low[i], v)
-				high[i] = max(high[i], v)
-			for p in (
-				(x - 1, y, z),
-				(x + 1, y, z),
-				(x, y - 1, z),
-				(x, y + 1, z),
-				(x, y, z - 1),
-				(x, y, z + 1),
-			):
-				if p in remaining:
-					remaining.remove(p)
-					q.append(p)
-		item = (size, low, high)
+	for item in connectedParts(blocks):
 		count += 1
 		if largest is None:
 			largest = item

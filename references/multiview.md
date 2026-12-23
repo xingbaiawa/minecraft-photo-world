@@ -24,6 +24,20 @@ planes.json 示例，坐标以图片左上角为像素原点。两张图观测�
 - origin 为第一个角的方块坐标。axes 表示从角 1 到角 2、从角 1 到角 4 的世界方向。span 为两边的坐标差。corners 顺序为原点、沿第一轴、对角、沿第二轴。points 键为跨图一致的物理地标编号，遮挡处不填。偏离平面的物体需另建平面。
 - pixel_error 是像素标记的不确定范围，默认 2。sensitivity 估计目标点与单个控制角扰动造成的位移，不包括原点、方向和尺度误差。tolerance 是允许的世界坐标误差，默认 1.25 格。
 
+## 非共面地标
+
+在同一模型坐标系下标出同一物理角点，选择有明显视差的机位。把下列 cameras 放在 planes 同级，二者可单独使用。相机可内嵌，也可引用相对输入文件的路径。仅用 fit.status 为 passed 的相机或经独立核对后标记 calibrated 的手动相机。
+
+    {"tolerance":1.25,"tolerance_px":2,"cameras":[
+      {"id":"west","camera":"west.json","points":{"tip":[448,192]}},
+      {"id":"east","camera":"east.json","points":{"tip":[375,213]}},
+      {"id":"gate","camera":"gate.json","check":true,"points":{"tip":[610,184]}}
+    ]}
+
+每个点至少两台独立机位参与定位。裁剪图、缩放图和同源视角使用同一 group，每个地标在同组或同一相机位置只能标一次。单点最多 32 个视角。已按平面求过的点若要比较，两种方法应另取编号。
+
+脚本用射线对筛出重投影误差在 tolerance_px 内的严格多数，再最小化交点到这些射线的距离平方和。outliers 列出异常视角，errors_px 记录各图偏差，sensitivity 是逐一扰动单个像素坐标所致的最大位移，单位为格。超过 tolerance、视差不足、解有歧义或点落在相机后方时复查原图。check 机位只验算，偏差过大阻止绑定。checks 为空时没有独立验证。重投影误差小也可能存在共同尺度错误。
+
 ## 计算和绑定
 
     python3 -I -S -B scripts/fuse.py planes.json points.json

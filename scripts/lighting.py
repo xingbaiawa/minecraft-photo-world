@@ -3,6 +3,7 @@
 from collections import defaultdict
 from statistics import median
 
+from color import ColorDistance, LabColor
 from plan_io import Check
 
 shadeTypes = ("shade", "shadow")
@@ -55,7 +56,12 @@ def compareShade(row, refs):
 	errors = [max(abs(a - b) for a, b in zip(color, rgb)) for rgb in refs]
 	# 多处受光样本结论不一致时保留疑点。
 	status = "match" if max(errors) <= 12 else "different" if min(errors) >= 28 else "uncertain"
-	return {"status": status, "corrected": color, "error": [min(errors), max(errors)]}
+	distances = [ColorDistance(LabColor(color), LabColor(rgb)) for rgb in refs]
+	return {
+		"status": status, "corrected": color, "error": [min(errors), max(errors)],
+		"delta_e00": [round(min(distances), 3), round(max(distances), 3)],
+		"gain": [round(g, 4) for g in gain],
+	}
 
 
 def ReviewLighting(rows, blocks):
@@ -65,6 +71,8 @@ def ReviewLighting(rows, blocks):
 	for row, block in zip(rows, blocks):
 		row.pop("vote_confidence", None)
 		row.pop("light_check", None)
+		if "face" in row:
+			Check(row["face"] in ("up", "down", "east", "west", "south", "north"), "色样所在表面方向无效")
 		if "light" in row:
 			Check(row["light"] in lightTypes, "受光类型无效")
 		if "rgb" in row:
@@ -72,14 +80,14 @@ def ReviewLighting(rows, blocks):
 		if row.get("light") == "lit" and row["excluded"] in (None, "missing_state"):
 			names.add(block["name"])
 			if "rgb" in row and usableSample(row["rgb"]):
-				refs[row["group"]].append(row["rgb"])
+				refs[row["group"], row.get("face")].append(row["rgb"])
 
 	review = conflict = False
 	for row, block in zip(rows, blocks):
 		light = row.get("light")
 		status = None
 		if "controls" in row:
-			row["light_check"] = compareShade(row, refs[row["group"]])
+			row["light_check"] = compareShade(row, refs[row["group"], row.get("face")])
 			status = row["light_check"]["status"]
 			review |= status != "match"
 		if light is None or light == "lit" or row["excluded"] not in (None, "missing_state"):

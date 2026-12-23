@@ -11,9 +11,11 @@ if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from plan_io import Check, ReadJSON, WriteJSON
+from pose import HorizontalSign, OrthoWidth
 
 
 def cameraFrame(cfg, x, z):
+	Check(OrthoWidth(cfg) is None, "正交图请按标尺测量高度")
 	w, h = cfg["size"]
 	Check(w > 0 and h > 0 and 1 < cfg["hfov"] < 178, "图像尺寸或视场角无效")
 	X, Y, Z = cfg["eye"]
@@ -42,7 +44,7 @@ def cameraFrame(cfg, x, z):
 		h,
 		Y,
 		along,
-		cross,
+		cross * HorizontalSign(cfg),
 		math.sin(pitch),
 		math.cos(pitch),
 		w * 0.5 / math.tan(math.radians(cfg["hfov"]) / 2),
@@ -87,6 +89,7 @@ def measureHeight(cfg, xz, uv, error, planError):
 
 
 def EstimateLevels(data):
+	"""依据已知立面与楼层线估算标高。"""
 	cameras = data["cameras"]
 	tol = data.get("tolerance", 1.25)
 	pe = data.get("pixel_error", 2)

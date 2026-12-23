@@ -29,6 +29,7 @@ def newAxisMap(knots):
 
 
 def CalibratePlan(plan, anchors):
+	"""按参考标尺重新绑定方案并输出尺寸报告。"""
 	out = deepcopy(plan)
 	maps = [newAxisMap(anchors.get(k)) for k in "xyz"]
 

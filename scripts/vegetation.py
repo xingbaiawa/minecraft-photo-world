@@ -7,7 +7,7 @@ from custom_tree import BuildCustomTree
 from materials import FlowerColors, ParseBlock
 from plan_io import Check
 
-SoilBlocks = {"grass_block", "dirt", "coarse_dirt", "podzol", "rooted_dirt", "moss_block"}
+SoilBlocks = {"grass_block", "dirt", "coarse_dirt", "podzol", "dirt_with_roots", "moss_block"}
 # 高度只计竖直原木，树梢的叶片另算。
 TreeHeights = {"oak": (4, 6), "birch": (5, 7), "spruce": (6, 10), "fancy_oak": (7, 11), "dark_oak": (6, 8)}
 bedFaces = ("north", "south", "west", "east")

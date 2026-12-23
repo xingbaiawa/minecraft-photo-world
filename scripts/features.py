@@ -1,10 +1,11 @@
 """将立面、屋面、地形和道路展开为基础图元。"""
 
-from math import floor, hypot
+from math import ceil, floor, hypot, sin, cos, atan2
 
 from plan_io import Check, IsNumberList
+from streets import ExpandStreet, StreetFeatures
 
-FeatureTypes = {"facade", "ridge_roof", "terrain", "road", "pattern"}
+FeatureTypes = {"footprint", "basin", "profile_wall", "facade", "ridge_roof", "terrain", "road", "pattern", *StreetFeatures}
 
 
 def rangeInt(n, lo, hi):
@@ -72,6 +73,20 @@ def buildFacade(p):
 		"首层门洞所在开间无效",
 	)
 
+	panels = {}
+	for row in p.get("panels", []):
+		f = rangeInt(row["floor"], 0, floors - 1)
+		k = rangeInt(row["bay"], 0, count - 1)
+		Check((f, k) not in panels, "开间重复配置")
+		Check(
+			set(row) <= {
+				"floor", "bay", "wall", "glass", "trim", "mullion", "sill", "head", "inset",
+				"mode", "canopy", "depth", "infill",
+			},
+			"存在未知的开间字段",
+		)
+		panels[f, k] = row
+
 	def wallPos(i, j, d):
 		pos = list(a)
 		pos[along] += i
@@ -85,8 +100,6 @@ def buildFacade(p):
 	for f in range(floors):
 		base = f * height // floors
 		top = (f + 1) * height // floors - 1
-		sill = base + rangeInt(p.get("sill", 1), 1, top - base - 2)
-		lintel = top - rangeInt(p.get("head", 1), 1, top - sill)
 		yield blockBox(wallPos(0, base, 0), wallPos(width, top, 0), p["wall"])
 		for k in range(count + 1):
 			x = bayEdge(k)
@@ -94,26 +107,34 @@ def buildFacade(p):
 			if k == count:
 				continue
 			left, right = x + 1, bayEdge(k + 1) - 1
-			entry = f == 0 and k in doors
+			row = panels.get((f, k), {})
+			mode = row.get("mode", "entry" if f == 0 and k in doors else "window")
+			Check(mode in ("window", "entry", "solid", "vent"), "开间类型无效")
+			trim = row.get("trim", p.get("trim", p["frame"]))
+			if "wall" in row:
+				yield blockBox(wallPos(left, base, 0), wallPos(right, top, 0), row["wall"])
+			entry = mode == "entry"
 			if entry:
 				yield blockBox(wallPos(left, base, 0), wallPos(right, top - 1, reveal), "air")
-			else:
-				yield blockBox(wallPos(left, sill, 0), wallPos(right, lintel, 0), p["glass"])
+			elif mode != "solid":
+				inset = rangeInt(row.get("inset", 0), 0, (right - left) // 2)
+				u, v = left + inset, right - inset
+				sill = base + rangeInt(row.get("sill", p.get("sill", 1)), 1, top - base - 2)
+				lintel = top - rangeInt(row.get("head", p.get("head", 1)), 1, top - sill)
+				panel = row.get("glass", p.get("glass")) if mode == "window" else row.get("infill")
+				Check(panel, "缺少开窗或通风口材质")
+				yield blockBox(wallPos(u, sill, 0), wallPos(v, lintel, 0), panel)
 				if reveal:
-					yield blockBox(
-						wallPos(left, sill - 1, 1),
-						wallPos(right, sill - 1, reveal),
-						p.get("trim", p["frame"]),
-					)
-				if p.get("mullion") and right - left >= 2:
-					mid = (left + right) // 2
-					yield blockBox(wallPos(mid, sill, 0), wallPos(mid, lintel, 0), p["mullion"])
+					yield blockBox(wallPos(u, sill - 1, 1), wallPos(v, sill - 1, reveal), trim)
+				mullion = row.get("mullion", p.get("mullion"))
+				if mode == "window" and mullion and v - u >= 2:
+					mid = (u + v) // 2
+					yield blockBox(wallPos(mid, sill, 0), wallPos(mid, lintel, 0), mullion)
 			if reveal:
-				yield blockBox(
-					wallPos(left, top, 1),
-					wallPos(right, top, reveal + int(entry)),
-					p.get("trim", p["frame"]),
-				)
+				yield blockBox(wallPos(left, top, 1), wallPos(right, top, reveal + int(entry)), trim)
+			if "canopy" in row:
+				depth = rangeInt(row.get("depth", reveal + 2), 1, 8)
+				yield blockBox(wallPos(left, top, 1), wallPos(right, top, depth), row["canopy"])
 
 
 def buildRidgeRoof(p):
@@ -267,8 +288,92 @@ def buildRoad(p):
 		yield {"pos": [x, y, z], "block": m}
 
 
+def buildFootprint(p):
+	"""格边坐标，按格心扫描凹多边形。内环按奇偶规则留空。"""
+	low, high = p["levels"]
+	rangeInt(low, -64, 319)
+	rangeInt(high, low, 319)
+	edges = []
+	for ring in p["rings"]:
+		Check(3 <= len(ring) <= 1024, "平面轮廓应有 3 至 1024 个顶点")
+		for a, b in zip(ring, ring[1:] + ring[:1]):
+			x, z = gridPos(a, 2)
+			u, v = gridPos(b, 2)
+			if z != v:
+				edges.append((x, z, u, v))
+	Check(2 <= len(edges) <= 2048, "平面轮廓无效")
+	start = min(min(z, v) for _, z, _, v in edges)
+	stop = max(max(z, v) for _, z, _, v in edges)
+	Check((stop - start) * len(edges) <= 4000000, "轮廓过大，请分区建造")
+	for z in range(start, stop):
+		cuts = sorted(
+			ceil(a + (z + 0.5 - b) * (c - a) / (d - b) - 0.5)
+			for a, b, c, d in edges if min(b, d) <= z < max(b, d)
+		)
+		for x, end in zip(cuts[::2], cuts[1::2]):
+			if x < end:
+				yield blockBox((x, low, z), (end - 1, high, z), p["surface"])
+
+
+def buildBasin(p):
+	"""按椭圆剖面切出凹地，中心和岸线的高程分别确定。"""
+	x, y, z = gridPos(p["center"])
+	rx, rz = gridPos(p["radii"], 2)
+	Check(2 <= min(rx, rz) and max(rx, rz) <= 256, "凹地半径无效")
+	depth = rangeInt(p["depth"], 1, 128)
+	rangeInt(y, -64 + depth, 319)
+	rough = p.get("roughness", 0)
+	Check(IsNumberList([rough], 1) and 0 <= rough <= 0.35, "岸线起伏应为 0 至 0.35")
+	phase = rangeInt(p.get("seed", 0), -2147483648, 2147483647) % 360
+	water = p.get("water_y")
+	if water is not None:
+		rangeInt(water, y - depth + 1, y)
+	for a in range(-rx, rx + 1):
+		for b in range(-rz, rz + 1):
+			angle = atan2(b / rz, a / rx)
+			r = hypot(a / rx, b / rz)
+			r *= 1 + rough * (0.5 + 0.3 * sin(5 * angle + phase) + 0.2 * cos(9 * angle - phase))
+			if r > 1:
+				continue
+			bed = y - round(depth * (1 - r * r))
+			i, j = a + x, b + z
+			key = "bank" if r >= 0.8 else "rock"
+			yield {"pos": [i, bed, j], "block": p[key]}
+			if bed < y:
+				yield blockBox((i, bed + 1, j), (i, y, j), "air")
+			if water is not None and bed < water:
+				yield blockBox((i, bed + 1, j), (i, water, j), p.get("water", "water@source"))
+
+
+def buildProfileWall(p):
+	"""逐列标注残高，孔洞按局部列和相对标高留空。"""
+	x, y, z = gridPos(p["origin"])
+	dx, dz = gridPos(p["step"], 2)
+	Check(abs(dx) + abs(dz) == 1, "墙段方向应为一个水平单位向量")
+	heights = p["heights"]
+	Check(1 <= len(heights) <= 8192, "墙段长度无效")
+	for k, size in enumerate(heights):
+		if not rangeInt(size, 0, 384):
+			continue
+		i, j = x + k * dx, z + k * dz
+		yield blockBox((i, y, j), (i, y + size - 1, j), p["wall"])
+		if "trim" in p:
+			yield {"pos": [i, y + size, j], "block": p["trim"]}
+	for a, b in p.get("openings", []):
+		u, v = gridPos(a, 2)
+		w, h = gridPos(b, 2)
+		Check(0 <= u <= w < len(heights) and 0 <= v <= h < min(heights[u:w+1]), "洞口超出墙体")
+		yield blockBox((x + u * dx, y + v, z + u * dz), (x + w * dx, y + h, z + w * dz), "air")
+
+
 def ExpandFeature(part):
+	"""将场景构件展开为基础方块图元。"""
+	if part["type"] in StreetFeatures:
+		return ExpandStreet(part)
 	return {
+		"footprint": buildFootprint,
+		"basin": buildBasin,
+		"profile_wall": buildProfileWall,
 		"facade": buildFacade,
 		"pattern": buildPattern,
 		"ridge_roof": buildRidgeRoof,

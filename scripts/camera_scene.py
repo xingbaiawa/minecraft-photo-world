@@ -4,6 +4,8 @@ from array import array
 
 
 class BlockVolume:
+	"""持有局部边界内的调色板索引方块体。"""
+
 	def __init__(self, bounds, cells, palette):
 		self.low, self.high = bounds
 		self.cells = cells

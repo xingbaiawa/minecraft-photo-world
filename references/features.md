@@ -1,6 +1,16 @@
 # 从轮廓到构件
 
+## 不规则轮廓与地表
+
+    {"type":"footprint","levels":[0,1],"rings":[[[0,0],[14,0],[14,6],[9,11],[0,11]],[[3,3],[6,3],[6,6],[3,6]]],"surface":"stone_bricks"}
+    {"type":"profile_wall","origin":[0,2,0],"step":[1,0],"heights":[5,6,6,6,4,3,1,0,1],"wall":"brick_block","trim":"brick_slab","openings":[[[1,0],[2,2]]]}
+    {"type":"basin","center":[28,0,16],"radii":[9,7],"depth":4,"roughness":0.18,"seed":4,"bank":"gravel","rock":"tuff","water_y":-1}
+
+footprint 按 XZ 格边给外环和内环，格心按奇偶规则填充，支持斜边、凹形和天井。levels 是含两端的绝对 Y。profile_wall 从起点逐列沿水平单位步长建造，0 高留空，trim 加在柱顶，openings 使用相对列号和高度的闭区间。basin 在已有实心地层上开挖，center 的 Y 为原地表，两轴半径 2 至 256，depth 为中心深度。roughness 取 0 至 0.35。省略 water_y 生成干坑。贴近岸线时另查水源围合、底层支撑和交通。上述图元的材质字段均可用项目别名。
+
 先按图量取外边界和轴线，再选图元。以下构件都可以放进 group 与 repeat，坐标使用组内整数，嵌套时累加偏移。材质可用短名、带状态对象或通过 survey.py 绑定的 $别名。需要局部不规则变化时，在构件后放单独的 box、line、arch 或擦除块。按实际图像选择构件，避免强行对齐彼此不同的立面。
+
+车辆、设备及其他复杂物件可按[原版建造资料查询](model-research.md)寻找相近尺度的搭法。先核对实际占地、分段和朝向，再使用基础图元组合。
 
 ## 六次对照
 
@@ -39,6 +49,17 @@
 - ridge_roof 按墙体 XZ 外边界生成双坡屋顶。overhang 四周同时出挑 0–6 格，默认 1。from 的 Y 是最外檐，to 的 Y 是坡面最高点，ridge 再向上加一格，偶数宽屋顶用双脊格。gable 可选，填两端山墙。坡面用完整方块补齐相邻行，室内保持中空。图上有半砖、倒楼梯和特殊檐口时另行逐排铺设并核对方向。
 - 需要斜向、曲面或不同节奏时，先画少量关键断面再连接。避免整段平均分布抹掉局部特征。
 
+对少数不重复的开间，给 facade 加 panels。floor 与 bay 从 0 开始，按坐标递增编号，同一开间只配置一次。
+
+    {"panels":[
+      {"floor":0,"bay":0,"mode":"solid","wall":"stone_bricks"},
+      {"floor":0,"bay":1,"mode":"entry","canopy":"oak_planks","depth":3},
+      {"floor":1,"bay":0,"mode":"vent","infill":"iron_bars","sill":2},
+      {"floor":1,"bay":2,"mode":"window","inset":1,"glass":"gray_stained_glass"}
+    ]}
+
+mode 覆盖默认门窗设置。solid 封闭，entry 留门洞，vent 使用 infill，window 允许替换 glass 和 mullion。inset 为开口左右各自缩进的格数，sill、head 控制上下边。wall 和 trim 可单独指定，canopy 沿朝外方向挑出 depth 格，范围 1–8。用侧视图确认外挑和门头净空。
+
 ## 根据风格挑选细节
 
 | 可见特征 | 优先检查与制作 |
@@ -67,3 +88,5 @@
 - road 的 points 是依次连接的 [x,z] 中心线，width 是车道总宽，偶数宽中心向 +X、+Z 各偏半格。shoulder 为每侧铺边宽度，默认 1。拐角取路段并集，stripe 可选，沿累计里程画虚线。斜向路按格心采样，检查转弯处的宽度和接缝。
 - 默认只铺 y 所在一层。可选 grade 在道路及路缘下方从 bottom 填至 y−1，上方清至 top，包含端点。先检查挖填范围再放建筑。坡道分段设置标高并用真实楼梯接通。不要让道路覆盖后建基础。
 - 水岸与断崖留出缓冲带。grove.max_slope 限制根部四邻高差。用 plant_clearance 留出门厅、观景线、路口和标志，详见[树木与绿化](vegetation.md)。
+
+涉及路口、公交站或道路照明时，按[街道设施](streets.md)使用 traffic_light、crosswalk、street_lamp 和 bus_stop。先留车行与人行净空，铺完路面再画标线。

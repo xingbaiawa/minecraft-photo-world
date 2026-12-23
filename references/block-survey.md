@@ -32,6 +32,15 @@
 - 默认检索排除标有 usage 的技术、教育和旧版条目。--all 和 --show 可查完整目录。特殊方块可能依赖游戏设置或版本迁移，仅在确有对应需求时使用。空气由几何方案擦除。
 - 版本资料来自 [Mojang 公开清单](https://github.com/Mojang/bedrock-samples/blob/v1.21.130.3/metadata/vanilladata_modules/mojang-blocks.json) 与 [BedrockData 存档状态](https://github.com/pmmp/BedrockData/blob/e9097a1f87cea40354ad59fad43e28fc097d800f/canonical_block_states.nbt)（CC0）。[PrismarineJS minecraft-data](https://github.com/PrismarineJS/minecraft-data/tree/master/data/bedrock/1.21.130)（MIT）提供版本、初始状态与光照参考。共覆盖公开清单 1,307 个名称以及 14 个额外条目，合计 15,845 种状态组合，含空气。用途标签、预览色及部分建造默认值由本工具设置。
 
+## 形状与系列
+
+    python3 -I -S -B scripts/registry.py --family oak_planks --shape stairs --facing north
+    python3 -I -S -B scripts/registry.py --family copper --shape slab --stage oxidized --waxed
+
+已确定的特征可在单个表面内与 observations 同级写入 "match":{"shape":"stairs","family":"oak_planks","facing":"north"}。支持 role、shape、family、facing、stage、waxed。仅填写可确认项。形状和系列依照基岩版名称归类，other 表示未分类。铜系列可分 fresh、exposed、weathered、oxidized 四个阶段。打蜡状态难以从静态图片判断，缺少证据时保留两种候选。朝向按明确的状态映射筛选，楼梯方向为上升方向，仍需在观测中补全上下颠倒等可见状态。
+
+报告列出至多 32 个候选和 candidate_count。feature_mismatch 记录被特征排除的观测，需检查构件是否分错或视角是否镜像。结果为空时复核筛选条件。候选不能代替各图独立观测。颜色、阴影和同源视角仍按下节判断。
+
 ## 核对受光和阴影
 
 先找檐口、梁柱或山体等遮挡物，沿同一面追踪穿过明暗交界的纹理和接缝。比较同朝向、同材质的重复构件。方块顶面、侧面和底面受光不同，原木端面、草方块侧面等本身也有不同纹理。换视角后阴影可能仍固定在原处。
@@ -53,6 +62,18 @@
     ]}
 
 脚本按各通道的明暗比中位数估算 corrected，只和同一别名、同组受光样本比较。上例得到 [220,220,216]。light_check.status 为 match 表示色差符合光照变化，不增加票数。different 表示校正后仍明显不同，可靠观测会触发冲突，检查是否要拆分材质。样本不足、曝光截断、参照不一致或色差不明确时查看 light_review，补充其他视角或注明近似依据。校正色仅用于交叉检查，不能写入调色板或据此生成深浅混合方块。
+
+## 局部取色与候选比较
+
+在 survey.json 顶层用 images 按视角编号登记本地 PNG 路径，路径相对该文件。命令行按 region 的 [左,上,右,下] 像素闭区间取不透明像素的 RGB 通道中位数。同图共用一次解码。支持无交错 8 位 RGB/RGBA，每块至多 4096 像素。JPEG、WebP 或不支持的格式可填 rgb。直接调用时先执行 samples.LoadSamples(data, folder)。取样前按 sRGB 检查，脚本不转换 ICC，不根据色温猜测白平衡。
+
+    {"images":{"front":"front.png"},"surfaces":{"panel":{
+      "swatches":{"calcite":{"south":[218,218,213]},"diorite":[188,188,188]},
+      "observations":[{"view":"front","face":"south","light":"lit","at":"窗间墙",
+      "region":[80,30,87,37],"block":"calcite","alternatives":["diorite"],
+      "confidence":"medium","cues":["texture","joint"],"note":"取同一纹理带内部，避开边框。"}]}}}
+
+face 为表面外法线，可选 east、west、north、south、up、down。明暗校正只匹配同拍摄组、相同 face 的受光色样。swatches 可提供同条件下的 sRGB 色卡，按方块名及朝向填写。color 中 lab、chroma 表示原色样，compared_rgb 为实际参与比较的色样。候选按 CIEDE2000 色差排序，delta_l 为观测与候选的 L* 差。preview 为 true 表示只找到方块表近似色。强反光、过暗或截断样本不排名。色差仅用于复核，结合形状、纹理、朝向、交界与其他视角决定是否替换。缺少同条件色卡或光源不明时保留疑点。
 
 ## 项目标注
 

@@ -10,11 +10,14 @@ from struct import pack
 from registry import BlockStates, BlockVersion, ClientVersion, GameVersion, NetworkVersion
 
 
-class nbtLong(int):
+class NBTLong(int):
+	"""区分 NBT 长整型并按 64 位写入。"""
+
 	pass
 
 
 def EncodeString(s):
+	"""编码带长度前缀的 UTF-8 字符串。"""
 	b = s.encode("utf8")
 	return pack("<H", len(b)) + b
 
@@ -22,7 +25,7 @@ def EncodeString(s):
 def encodeTag(v):
 	if isinstance(v, bool):
 		return 1, pack("<B", v)
-	if isinstance(v, nbtLong):
+	if isinstance(v, NBTLong):
 		return 4, pack("<q", v)
 	if isinstance(v, int):
 		return 3, pack("<i", v)
@@ -58,7 +61,7 @@ def encodeLevelData(title, spawn):
 			"WorldVersion": 1,
 			"Generator": 2,
 			"FlatWorldLayers": json.dumps(flat),
-			"RandomSeed": nbtLong(1),
+			"RandomSeed": NBTLong(1),
 			"GameType": 1,
 			"Difficulty": 0,
 			"commandsEnabled": True,
@@ -69,8 +72,8 @@ def encodeLevelData(title, spawn):
 			"SpawnX": spawn[0],
 			"SpawnY": spawn[1],
 			"SpawnZ": spawn[2],
-			"Time": nbtLong(5000),
-			"LastPlayed": nbtLong(time.time()),
+			"Time": NBTLong(5000),
+			"LastPlayed": NBTLong(time.time()),
 			"baseGameVersion": "*",
 			"NetworkVersion": NetworkVersion,
 			"InventoryVersion": GameVersion,
@@ -96,6 +99,7 @@ crcTable = tuple(map(crcEntry, range(256)))
 
 
 def RecordChecksum(data):
+	"""计算 LevelDB 记录校验值。"""
 	c = 0xFFFFFFFF
 	for b in data:
 		c = (c >> 8) ^ crcTable[(c ^ b) & 255]
@@ -130,6 +134,7 @@ def encodeVarBytes(b):
 
 
 def EncodeManifest():
+	"""生成 Bedrock 存档所需的最小数据库清单。"""
 	return b"".join(
 		encodeRecords(
 			[b"\x01" + encodeVarBytes(b"leveldb.BytewiseComparator") + b"\x02\x01\x03\x02\x04\x00"]
@@ -166,16 +171,22 @@ def encodeSubChunk(sy, cells):
 
 
 def encodeChunks(blocks):
-	groups = defaultdict(lambda: defaultdict(dict))
-	for (x, y, z), b in blocks.items():
-		i = ((x & 15) << 8) | ((z & 15) << 4) | (y & 15)
-		groups[x // 16, z // 16][y // 16][i] = b
-	for coord, layers in sorted(groups.items()):
+	# 各层仅保留原坐标的引用，装箱时再计算层内编号。
+	groups = defaultdict(lambda: defaultdict(list))
+	for pos in blocks:
+		x, y, z = pos
+		groups[x // 16, z // 16][y // 16].append(pos)
+	for coord in sorted(groups):
+		layers = groups.pop(coord)
 		key = pack("<ii", *coord)
 		yield key + b",", bytes([41])
 		yield key + b"6", pack("<i", 2)
 		heights = [0] * 256
-		for sy, cells in sorted(layers.items()):
+		for sy in sorted(layers):
+			cells = {}
+			for pos in layers.pop(sy):
+				x, y, z = pos
+				cells[((x & 15) << 8) | ((z & 15) << 4) | (y & 15)] = blocks[pos]
 			yield key + b"/" + pack("<b", sy), encodeSubChunk(sy, cells)
 			for i in cells:
 				j = (i >> 8) + (i & 240)
@@ -184,6 +195,7 @@ def encodeChunks(blocks):
 
 
 def EncodeBatches(blocks):
+	"""按写入顺序编码方块记录批次。"""
 	for seq, (key, val) in enumerate(encodeChunks(blocks), 1):
 		yield pack("<QIB", seq, 1, 1) + encodeVarBytes(key) + encodeVarBytes(val)
 

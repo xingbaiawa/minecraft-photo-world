@@ -6,6 +6,7 @@ from plan_io import Check
 
 
 def CollectEvidence(data, groups):
+	"""汇总各独立拍摄组对构件的观察。"""
 	results = {}
 	for label, item in data.items():
 		Check(isinstance(label, str) and label.strip() and isinstance(item, dict), "构件记录无效")
@@ -43,6 +44,7 @@ def CollectEvidence(data, groups):
 
 
 def CompareEvidence(old, new):
+	"""比较新旧构件观察并标出变化。"""
 	report = {}
 	for key in sorted(set(old) | set(new)):
 		previous = old.get(key, {})
@@ -70,4 +72,5 @@ def CompareEvidence(old, new):
 
 
 def EvidenceSummary(rows):
+	"""统计已确认、单视角和推断构件。"""
 	return dict(Counter(r["status"] for r in rows.values()))

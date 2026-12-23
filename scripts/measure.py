@@ -27,6 +27,7 @@ def solveMatrix(rows):
 
 
 def NewPlaneMap(corners, span):
+	"""创建图像平面到局部坐标的透视映射。"""
 	if len(corners) != 4 or len(span) != 2 or min(span) <= 0:
 		raise ValueError("需要四个角点和两个正跨度")
 	w, h = span
@@ -56,6 +57,7 @@ def NewPlaneMap(corners, span):
 
 
 def MeasurePlane(config):
+	"""校正测量平面并汇总重复格距。"""
 	project = NewPlaneMap(config["corners"], config["span"])
 	w, h = config["span"]
 	radius = config.get("pixel_error", 2)

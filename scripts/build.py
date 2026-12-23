@@ -22,6 +22,7 @@ from site_scale import CheckSiteSize
 
 
 def CheckWalkPath(blocks, plan):
+	"""验证入口到全部检查点均可通行。"""
 	start = ResolveSpawn(blocks, plan)
 	missed = FindUnreachable(blocks, start, map(BlockPos, plan.get("checkpoints", [])), False)
 	Check(not missed, f"无法到达房间检查点 {missed}")
@@ -38,13 +39,13 @@ def BuildWorld(source, folder, force=False, checkSize=False, workers=0):
 	bounds = [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
 	size = None
 	if "site_target" in plan:
-		size = CheckSiteSize(bounds, plan["site_target"])
+		size = CheckSiteSize(bounds, plan["site_target"], plan.get("exact_size", False))
 	checks = [("site", size)] if size else []
 	checks.extend(groups.items())
 	errors = [
-		f"{key} 实际占地 XZ {r['actual']}，目标占地 {r['target']}" for key, r in checks if not r["passed"]
+		f"{key} 实际尺寸 {r['actual']}，目标尺寸 {r['target']}" for key, r in checks if not r["passed"]
 	]
-	Check(not errors, "占地范围与方案不符，检查缺失分区和离散方块。" + " / ".join(errors))
+	Check(not errors, "建筑尺寸与方案不符，检查缺失分区和离散方块。" + " / ".join(errors))
 	if checkSize:
 		print("范围", bounds, "尺寸 XYZ", [b - a + 1 for a, b in zip(*bounds)], "方块数", len(blocks))
 		for key, result in checks:
@@ -120,8 +121,9 @@ def BuildWorld(source, folder, force=False, checkSize=False, workers=0):
 	return out
 
 
-# 兼容已有方案脚本使用的关键字参数。
+# 兼容已有方案脚本的函数名及关键字参数。
 def compile_plan(plan, vegetation_report=None, group_report=None):
+	"""保留旧入口并转调规范化的编译接口。"""
 	return CompilePlan(plan, vegetation_report, group_report)
 
 
@@ -129,6 +131,7 @@ walk = CheckWalkPath
 
 
 def build(source, folder, force=False, check_size=False):
+	"""保留旧构建接口及 check_size 关键字。"""
 	return BuildWorld(source, folder, force, check_size)
 
 

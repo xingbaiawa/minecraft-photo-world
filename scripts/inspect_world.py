@@ -11,13 +11,14 @@ from struct import unpack_from
 if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from archive import ReadMCWorld, ReadRecords, readNBTValue
+from archive import ReadMCWorld, ReadNBTValue, ReadRecords
 from bedrock import EncodeBatches, EncodeManifest
 from plan_io import Check
 from registry import ClientVersion, GameVersion, NetworkVersion
 
 
 def VerifyWorld(path, blocks=None):
+	"""核验存档名称、范围、版本和数据库日志。"""
 	path = Path(path)
 	with zipfile.ZipFile(path) as f:
 		title = f.read("levelname.txt").decode()
@@ -35,7 +36,7 @@ def VerifyWorld(path, blocks=None):
 			"level.dat 格式无效",
 		)
 		stream = BytesIO(dat[11:])
-		level = readNBTValue(stream, 10)
+		level = ReadNBTValue(stream, 10)
 		Check(level.get("LevelName") == title and not stream.read(1), "世界信息无效")
 		if blocks is not None:
 			Check(

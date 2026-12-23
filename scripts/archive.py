@@ -13,6 +13,7 @@ from plan_io import Check
 
 
 def ReadRecords(f):
+	"""读取并校验 LevelDB 写入日志中的记录。"""
 	partial = None
 	while True:
 		page = f.read(32768)
@@ -59,7 +60,8 @@ def readString(f):
 	return readBytes(f, readNumber(f, "H")).decode("utf8")
 
 
-def readNBTValue(f, t, depth=0):
+def ReadNBTValue(f, t, depth=0):
+	"""读取关卡数据和区块调色板使用的小端 NBT 值。"""
 	Check(depth < 10, "调色板嵌套过深")
 	if t in range(1, 7):
 		return readNumber(f, "?hiqfd"[t - 1])
@@ -76,7 +78,7 @@ def readNBTValue(f, t, depth=0):
 			if not kind:
 				return obj
 			key = readString(f)
-			obj[key] = readNBTValue(f, kind, depth + 1)
+			obj[key] = ReadNBTValue(f, kind, depth + 1)
 	raise ValueError(f"不支持的调色板标签 {t}")
 
 
@@ -105,7 +107,7 @@ def decodeSubChunk(data, sy):
 	for _ in range(count):
 		Check(readNumber(f, "B") == 10, "需要小端 NBT 复合标签")
 		readString(f)
-		obj = readNBTValue(f, 10)
+		obj = ReadNBTValue(f, 10)
 		palette.append(blockState(obj["name"], tuple(sorted(obj.get("states", {}).items()))))
 	mask = (1 << bits) - 1
 	skipAir = palette[0][0] == "air"
@@ -126,6 +128,7 @@ def decodeSubChunk(data, sy):
 
 
 def ReadMCWorld(path):
+	"""读取本 Skill 导出的主世界方块及世界信息。"""
 	sections = {}
 	with zipfile.ZipFile(path) as f:
 		names = f.namelist()

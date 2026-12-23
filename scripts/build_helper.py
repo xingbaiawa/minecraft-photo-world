@@ -7,11 +7,13 @@ from plan_io import Check
 
 
 def BlockPos(v):
+	"""校验并规范化整数 XYZ 坐标。"""
 	Check(len(v) == 3 and all(type(i) is int for i in v), f"坐标必须为三个整数，收到 {v}")
 	return tuple(v)
 
 
 def AddPos(a, b):
+	"""将区块偏移加到世界坐标上。"""
 	return a[0] + b[0], a[1] + b[1], a[2] + b[2]
 
 
@@ -125,6 +127,7 @@ def drawStairs(task, p, a, c, sizes, lo, hi, ys, setBlock):
 
 
 def DrawPart(task, p, offset, setBlock):
+	"""按图元类型将方块写入当前方案。"""
 	kind = p.get("type", "box")
 
 	def partPos(key):

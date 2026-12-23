@@ -5,7 +5,7 @@ from registry import BlockInfo, BlockRegistry, BlockStates, IsHalfSlab, Lanterns
 BlockColors = {name: info["color"] for name, info in BlockRegistry.items()}
 FlowerColors = {
 	name: BlockColors[name]
-	for name in ("poppy", "dandelion", "oxeye_daisy", "cornflower", "allium", "azure_bluet")
+	for name in ("short_grass", "fern", "poppy", "dandelion", "oxeye_daisy", "cornflower", "allium", "azure_bluet")
 }
 
 
@@ -65,6 +65,7 @@ def ParseBlock(spec, explicit=False):
 
 
 def NewBlockMixer(weights, seed, resolve):
+	"""创建按坐标和固定种子选材的混合器。"""
 	if not weights or not all(type(w) is int and w > 0 for w in weights.values()):
 		raise ValueError("mix 的材质权重必须为正整数")
 	choices = [resolve(name) for name in weights]

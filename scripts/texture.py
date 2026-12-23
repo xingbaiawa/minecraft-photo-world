@@ -4,6 +4,7 @@ from functools import lru_cache
 from math import floor
 
 from materials import FlowerColors
+from plan_io import Check, IsNumberList
 from registry import IsHalfSlab, Lanterns
 
 
@@ -78,6 +79,13 @@ def ShapeBoxes(name, states):
 			(0.1875, base, 0.1875, 0.8125, base + 0.6875, 0.8125),
 			(0.375, base + 0.6875, 0.375, 0.625, 1 if base else 0.875, 0.625),
 		)
+	if name.endswith("_pressure_plate"):
+		return ((0.0625, 0, 0.0625, 0.9375, 0.0625, 0.9375),)
+	if name.endswith("_door"):
+		face = ("east", "south", "west", "north").index(props.get("minecraft:cardinal_direction", "south"))
+		if props.get("open_bit"):
+			face = (face + (-1 if props.get("door_hinge_bit") else 1)) % 4
+		return (edgeBox((5, 3, 4, 2)[face], 0.1875),)
 	if name == "ladder":
 		return (edgeBox(props.get("facing_direction", 2), 0.125),)
 	if name.endswith("trapdoor"):
@@ -103,10 +111,12 @@ def ShapeBoxes(name, states):
 
 
 def HitThinBlock(blocks, pos, name, eye, ray, t, until):
+	"""检查射线是否命中薄型连接方块。"""
 	return HitBoxes(pos, blockConnections(blocks, pos, name), eye, ray, t, until)
 
 
 def HitBoxes(pos, boxes, eye, ray, t, until):
+	"""检查射线是否命中一个或多个碰撞盒。"""
 	best = None
 	for box in boxes:
 		near, far, axis = -1e30, until, 0
@@ -130,6 +140,34 @@ def HitBoxes(pos, boxes, eye, ray, t, until):
 		if max(near, t) < far and (best is None or near < best[0]):
 			best = max(near, t), (0.69, 1 if ray[1] < 0 else 0.58, 0.84)[axis]
 	return best
+
+
+def NewSunlight(blocks, config):
+	"""按方块缓存局部遮蔽，预览使用世界坐标下的光源方向。"""
+	vector = config.get("sun")
+	if vector is None:
+		return None
+
+	Check(IsNumberList(vector, 3) and vector[1] > 0, "日照方向应指向地平线上方")
+	length = max(map(abs, vector))
+	steps = [tuple(round(n * (c / length)) for c in vector) for n in range(1, 49)]
+	skip = set(FlowerColors) | {"water", "glass", "flowing_water", "torch", "ladder"}
+	def solid(x, y, z):
+		block = blocks.get((x, y, z))
+		return block and block[0] not in skip and not block[0].endswith(("_glass", "_pane", "_leaves"))
+
+	@lru_cache(65536)
+	def lightAt(pos):
+		x, y, z = pos
+		shade = 1.0
+		for dx, dy, dz in steps:
+			if solid(x + dx, y + dy, z + dz):
+				shade = 0.74
+				break
+		neighbors = sum(1 for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)) if solid(x + a, y + 1, z + b))
+		return shade * (1 - neighbors * 0.045)
+
+	return lightAt
 
 
 def SampleTexture(m, props, pos, hit, light, colors):
@@ -158,6 +196,10 @@ def SampleTexture(m, props, pos, hit, light, colors):
 	elif m in ("water", "flowing_water"):
 		level *= 0.88 + 0.22 * textureNoise(u // 6, v, seed)
 		alpha = 0.34
+	elif m.endswith("_door"):
+		level *= 0.68 if u % 5 == 0 or v in (0, 15) else 0.9 + 0.2 * textureNoise(u, 0, seed)
+	elif m in ("short_grass", "fern"):
+		level *= 0.74 + 0.35 * grain
 	elif m == "grass_block":
 		if face != 1 and (light == 0.58 or v < 12 - int(3 * textureNoise(u, 1, seed))):
 			rgb = colors["dirt"]

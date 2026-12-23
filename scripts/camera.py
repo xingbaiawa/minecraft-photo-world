@@ -9,30 +9,38 @@ if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from archive import ReadMCWorld
-from camera_scene import BlockVolume
+from camera_scene import BlockVolume, NewBlockVolume
 from materials import FlowerColors
 from plan_io import Check, ReadJSON
+from pose import HorizontalSign, ImageFrame, OrthoWidth
 from preview import PreviewColors, WritePNG
 from registry import IsHalfSlab, Lanterns
-from texture import HitBoxes, NewConnectionLookup, SampleTexture, ShapeBoxes
+from texture import HitBoxes, NewConnectionLookup, NewSunlight, SampleTexture, ShapeBoxes
 
 
 def NewRayTracer(blocks, config):
 	"""采样点和预览共用同一条射线，按实际碰撞盒处理半砖等非整格方块。"""
 	w, h = config.get("size", [800, 450])
 	Check(type(w) is int and type(h) is int and w > 0 and h > 0, "图像尺寸无效")
-	eye = config["eye"]
+	center = config["eye"]
 	yaw = math.radians(config["yaw"])
 	pitch = math.radians(config["down"])
 	sy, cy, sp, cp = math.sin(yaw), math.cos(yaw), math.sin(pitch), math.cos(pitch)
-	angle = config["hfov"]
-	Check(1 < angle < 178, "水平视场角无效")
-	focal = 0.5 * w / math.tan(math.radians(angle / 2))
-	X, Y, Z = eye
+	flip = HorizontalSign(config)
+	span = OrthoWidth(config)
+	cx, cy0, cr, sr = ImageFrame(dict(config, size=[w, h]))
+	if span:
+		focal = w / span
+		axis = sy * cp, -sp, cy * cp
+	else:
+		angle = config["hfov"]
+		Check(1 < angle < 178, "水平视场角无效")
+		focal = 0.5 * w / math.tan(math.radians(angle / 2))
+	X0, Y0, Z0 = center
 	far = config.get("far", 450)
 	Check(0 < far <= 2048, "视距超出范围")
-	Check(all(math.isfinite(a) for a in (X, Y, Z, sy, cy, sp, cp)), "相机参数包含非有限值")
-	ox, oy, oz = map(math.floor, eye)
+	Check(all(math.isfinite(a) for a in (X0, Y0, Z0, sy, cy, sp, cp)), "相机参数包含非有限值")
+	ox, oy, oz = map(math.floor, center)
 	dense = isinstance(blocks, BlockVolume)
 	if dense:
 		lowX, lowY, lowZ = blocks.low
@@ -47,18 +55,50 @@ def NewRayTracer(blocks, config):
 	getConnections = NewConnectionLookup(blocks)
 
 	def trace(px, py, layers=None):
-		v = (py - h * 0.5) / focal
-		dy = -sp - v * cp
-		forward = cp - v * sp
-		u = (px - w * 0.5) / focal
-		dx, dz = forward * sy + u * cy, forward * cy - u * sy
-		x, y, z = ox, oy, oz
+		u, v = (px - cx) / focal, (py - cy0) / focal
+		if sr:
+			u, v = u * cr + v * sr, v * cr - u * sr
+		u *= flip
+		if span:
+			# 正交图每个像素有独立的射线起点，深度从相机平面计算。
+			dx, dy, dz = axis
+			eye = (X0 + u * cy - v * sy * sp, Y0 - v * cp, Z0 - u * sy - v * cy * sp)
+			x, y, z = map(math.floor, eye)
+		else:
+			eye = center
+			dy = -sp - v * cp
+			forward = cp - v * sp
+			dx, dz = forward * sy + u * cy, forward * cy - u * sy
+			x, y, z = ox, oy, oz
+		X, Y, Z = eye
 		i = 1 if dx > 0 else -1
 		j = 1 if dy > 0 else -1
 		k = 1 if dz > 0 else -1
 		a = abs(1 / dx) if dx else 1e30
 		b = abs(1 / dy) if dy else 1e30
 		c = abs(1 / dz) if dz else 1e30
+		# 从选区入口前一小段开始步进，保留原始射线深度和第一层薄片。
+		if dense and (span or not inside):
+			near, stop = 0, far
+			for p, delta, lo, hi in (
+				(X, dx, lowX, highX), (Y, dy, lowY, highY), (Z, dz, lowZ, highZ)
+			):
+				if not delta:
+					if p < lo or p >= hi + 1:
+						return None
+					continue
+				start, end = (lo - p) / delta, (hi + 1 - p) / delta
+				if delta < 0:
+					start, end = end, start
+				if start > near:
+					near = start
+				if end < stop:
+					stop = end
+				if near > stop:
+					return None
+			if near > 1e-5:
+				t0 = near - 1e-5
+				x, y, z = math.floor(X + dx * t0), math.floor(Y + dy * t0), math.floor(Z + dz * t0)
 		tx = (x + 1 - X if i > 0 else X - x) * a
 		ty = (y + 1 - Y if j > 0 else Y - y) * b
 		tz = (z + 1 - Z if k > 0 else Z - z) * c
@@ -68,6 +108,9 @@ def NewRayTracer(blocks, config):
 			endY = highY + 1 if j > 0 else lowY - 1
 			endZ = highZ + 1 if k > 0 else lowZ - 1
 		inBounds = dense and inside
+		if dense and (span or not inside):
+			idx = x - lowX + (y - lowY) * layer + (z - lowZ) * width
+			inBounds = lowX <= x <= highX and lowY <= y <= highY and lowZ <= z <= highZ
 		while True:
 			if tx < ty and tx < tz:
 				t = tx
@@ -118,7 +161,11 @@ def NewRayTracer(blocks, config):
 					if t - 1e-9 <= hit < min(tx, ty, tz):
 						u = abs(X + dx * hit - x - 0.5)
 						v = Y + dy * hit - y
-						if (
+						if m in ("short_grass", "fern"):
+							blade = abs((u * 8 + v * 0.6) % 1 - 0.5)
+							if 0 <= v < (0.92 if m == "fern" else 0.72) - u * 0.75 and blade < 0.46 - v * 0.32:
+								hits.append(hit)
+						elif (
 							v <= 0.54
 							and u < 0.07
 							or 0.44 <= v <= 0.81
@@ -136,7 +183,7 @@ def NewRayTracer(blocks, config):
 				if not result:
 					continue
 				t, light = result
-			elif m in Lanterns or m == "ladder" or m.endswith(("_chain", "_wall", "trapdoor")):
+			elif m in Lanterns or m == "ladder" or m.endswith(("_chain", "_wall", "trapdoor", "_door", "_pressure_plate")):
 				boxes = ShapeBoxes(m, props)
 				result = HitBoxes((x, y, z), boxes, eye, (dx, dy, dz), t, min(tx, ty, tz))
 				if not result:
@@ -186,7 +233,8 @@ def NewRayTracer(blocks, config):
 	return trace
 
 
-def RenderCamera(blocks, config, target, colors=None):
+def RenderCamera(blocks, config, target, colors=None, rows=None):
+	"""按透视或正交相机生成带材质的 PNG 预览。"""
 	colors = {**PreviewColors, **(colors or {}), **config.get("colors", {})}
 	trace = NewRayTracer(blocks, config)
 	w, h = config.get("size", [800, 450])
@@ -196,17 +244,22 @@ def RenderCamera(blocks, config, target, colors=None):
 	sky = bytes.fromhex("d1dee9")
 	pixels = bytearray()
 	cache = {}
+	cx, cy, cr, sr = ImageFrame(dict(config, size=[w, h]))
 	pitch = math.radians(config["down"])
 	eyeY = config["eye"][1]
-	verticalStep = math.cos(pitch) * 2 * math.tan(math.radians(config["hfov"]) / 2) / w
+	span = OrthoWidth(config)
+	field = span if span else 2 * math.tan(math.radians(config["hfov"]) / 2)
+	verticalStep = math.cos(pitch) * field / w
 	verticalAxis = math.sin(pitch)
 
-	def shade(hit, py):
+	def shade(hit, px, py):
 		if hit is None:
 			return sky
 		m, t, pos, light = hit
-		if m in FlowerColors and eyeY - (verticalAxis + (py - h * 0.5) * verticalStep) * t - pos[1] < 0.44:
-			m = "grass_block"
+		if m in FlowerColors and m not in ("short_grass", "fern"):
+			y = eyeY - verticalAxis * t - ((py - cy) * cr - (px - cx) * sr) * verticalStep * (1 if span else t)
+			if y - pos[1] < 0.44:
+				m = "grass_block"
 		key = (m, light, int(t // 8))
 		if key not in cache:
 			rgb = bytes.fromhex(colors.get(m, "89888a"))
@@ -216,24 +269,27 @@ def RenderCamera(blocks, config, target, colors=None):
 		return cache[key]
 
 	detailed = config.get("textured", True)
+	sunlight = NewSunlight(blocks, config) if detailed else None
 	palette = {m: bytes.fromhex(rgb) for m, rgb in colors.items()} if detailed else {}
 	Check(all(len(rgb) == 3 for rgb in palette.values()), "RGB 颜色应为六位十六进制数")
 
 	def pixelAt(px, py):
 		if not detailed:
-			return shade(trace(px, py), py)
+			return shade(trace(px, py), px, py)
 		red = green = blue = 0.0
 		weight = 1.0
 
 		def blend(m, props, pos, hit, light, t):
 			nonlocal weight, red, green, blue
-			if m in FlowerColors and hit[1] - pos[1] < 0.44:
+			if m in FlowerColors and m not in ("short_grass", "fern") and hit[1] - pos[1] < 0.44:
 				m = "grass_block"
 			rgb, alpha = SampleTexture(m, props, pos, hit, light, palette)
 			if not alpha:
 				return False
 			haze = min(0.33, t * 0.0007)
 			scale = alpha * weight
+			if sunlight and m not in Lanterns and m not in ("glowstone", "sea_lantern"):
+				scale *= sunlight(pos)
 			red += scale * (sky[0] * haze + rgb[0] * (1 - haze))
 			green += scale * (sky[1] * haze + rgb[1] * (1 - haze))
 			blue += scale * (sky[2] * haze + rgb[2] * (1 - haze))
@@ -246,7 +302,7 @@ def RenderCamera(blocks, config, target, colors=None):
 		return round(red + weight * sky[0]), round(green + weight * sky[1]), round(blue + weight * sky[2])
 
 	offsets = [((a + 0.5) / ss, (b + 0.5) / ss) for a in range(ss) for b in range(ss)]
-	for row in range(h):
+	for row in range(*rows) if rows else range(h):
 		pixels.append(0)
 		for col in range(w):
 			if ss == 1:
@@ -315,7 +371,8 @@ def main():
 		colors = plan.get("colors", {})
 	if "alignment" in cfg:
 		blocks = alignBlocks(blocks, cfg)
-	RenderCamera(blocks, cfg, args.png, colors)
+	bounds = [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
+	RenderCamera(NewBlockVolume(blocks, bounds), cfg, args.png, colors)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import json
 import sys
 from collections import Counter
 from pathlib import Path
+from statistics import median
 
 if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -51,32 +52,62 @@ def topBlocks(blocks):
 	return out
 
 
+def projectionScore(a, b, axis):
+	# 逐行位图在紧凑建筑上节省空间，稀疏远端坐标以 64 格为一段。
+	def project(blocks):
+		rows = {}
+		for p in blocks:
+			x = p[axis]
+			key = p[1], x // 64
+			rows[key] = rows.get(key, 0) | (1 << (x & 63))
+		return rows
+
+	left, right = project(a), project(b)
+	same = sum(bin(bits & right.get(key, 0)).count("1") for key, bits in left.items())
+	total = sum(bin(bits).count("1") for rows in (left, right) for bits in rows.values())
+	return round(same / (total - same), 9) if total else None
+
+
 def compareBlocks(a, b):
-	common = sum(p in b for p in a)
-	same = sum(b.get(p, (None,))[0] == m[0] for p, m in a.items())
+	common = same = equal = 0
+	changes = Counter()
+	for pos, block in a.items():
+		other = b.get(pos)
+		if other is None:
+			continue
+		common += 1
+		if block[0] == other[0]:
+			same += 1
+			equal += block == other
+		else:
+			changes[block[0], other[0]] += 1
 	ha, hb = topBlocks(a), topBlocks(b)
-	errors = sorted(abs(y - hb[p][0]) for p, (y, _) in ha.items() if p in hb)
+	errors = [abs(y - hb[p][0]) for p, (y, _) in ha.items() if p in hb]
 	union = len(a) + len(b) - common
-	changes = Counter((m[0], b[p][0]) for p, m in a.items() if p in b and m[0] != b[p][0])
 	return {
+		"raw_state_match_on_union": round(equal / union, 9) if union else None,
+		"raw_state_mismatches": same - equal,
+		"xy_iou": projectionScore(a, b, 0),
+		"zy_iou": projectionScore(a, b, 2),
+		"xz_iou": round(len(errors) / (len(ha) + len(hb) - len(errors)), 9) if union else None,
 		"reference_count": len(a),
 		"model_count": len(b),
 		"missing": len(a) - common,
 		"extra": len(b) - common,
 		"shared_positions": common,
 		"matching_names": same,
-		"name_match_on_union": round(same / union, 5) if union else None,
+		"name_match_on_union": round(same / union, 9) if union else None,
 		"most_changed": [{"reference": i, "model": j, "count": n} for (i, j), n in changes.most_common(8)],
 		"height_within_one_on_union": round(
-			sum(e <= 1 for e in errors) / (len(ha) + len(hb) - len(errors)), 5
+			sum(e <= 1 for e in errors) / (len(ha) + len(hb) - len(errors)), 9
 		)
 		if union
 		else None,
-		"occupancy_iou": round(common / union, 5) if union else None,
-		"name_match_on_shared": round(same / common, 5) if common else None,
+		"occupancy_iou": round(common / union, 9) if union else None,
+		"name_match_on_shared": round(same / common, 9) if common else None,
 		"shared_columns": len(errors),
 		"mean_height_error": round(sum(errors) / len(errors), 3) if errors else None,
-		"median_height_error": errors[len(errors) // 2] if errors else None,
+		"median_height_error": median(errors) if errors else None,
 	}
 
 
@@ -143,32 +174,47 @@ def writeHeightMap(out, a, b, lo, hi):
 
 
 def CompareWorlds(ref, model, config, out):
+	"""在对齐区域内比较两份基岩版存档。"""
 	out = Path(out)
 	out.mkdir(parents=True, exist_ok=True)
 	ref, sel = ReadMCWorld(ref)
 	model, msel = ReadMCWorld(model)
 	result = {"reference": worldStats(ref, sel), "model": worldStats(model, msel), "alignment": config}
-	(a, c, d), (e, f, g) = config.get("roi", blockBounds(ref))
-	Check(a <= e and c <= f and d <= g, "对比区域无效")
+	(a, c, d), (e, f, g) = config.get("roi", result["reference"]["occupied"])
+	Check(all(type(n) is int for n in (a, c, d, e, f, g)) and a <= e and c <= f and d <= g, "对比区域无效")
 	u, v, w = config.get("offset", [0, 0, 0])
 	sx, sz = config.get("sign", [1, 1])
-	Check(sx in (1, -1) and sz in (1, -1), "轴方向只能为 1 或 -1")
+	Check(
+		all(type(n) is int for n in (u, v, w, sx, sz)) and sx in (1, -1) and sz in (1, -1)
+		and type(config.get("swap_xz", False)) is bool, "偏移应为整数，轴方向只能为 1 或 -1",
+	)
 	skip = set(config.get("exclude", []))
 
 	def clipBlocks(src, move):
+		if move and not (config.get("swap_xz", False) or (u, v, w) != (0, 0, 0) or (sx, sz) != (1, 1)):
+			move = False
+		if not move and not skip and all(
+			a <= x <= e and c <= y <= f and d <= z <= g for x, y, z in src
+		):
+			return src
 		cropped = {}
-		for (x, y, z), b in src.items():
+		for pos, b in src.items():
+			x, y, z = pos
 			if move:
 				if config.get("swap_xz", False):
 					x, z = z, x
 				x, y, z = sx * x + u, y + v, sz * z + w
 			if a <= x <= e and c <= y <= f and d <= z <= g and b[0] not in skip:
-				cropped[x, y, z] = b
+				cropped[(x, y, z) if move else pos] = b
 		return cropped
 
 	ref = clipBlocks(ref, False)
 	model = clipBlocks(model, True)
 	Check(ref and model, "对齐后选区为空")
+	result["outside_or_excluded"] = {
+		"reference": result["reference"]["count"] - len(ref),
+		"model": result["model"]["count"] - len(model),
+	}
 	result["roi_reference"] = worldStats(ref, None)
 	result["roi_model"] = worldStats(model, None)
 	result["metrics"] = compareBlocks(ref, model)
@@ -178,11 +224,11 @@ def CompareWorlds(ref, model, config, out):
 	for label, region in config.get("regions", {}).items():
 		(a, c, d), (e, f, g) = region
 		ra, rb = clipBlocks(ref, False), clipBlocks(model, False)
-		if ra or rb:
-			entry = compareBlocks(ra, rb)
-			if "grade" in config:
-				entry["by_grade"] = compareByGrade(ra, rb, config["grade"])
-			result.setdefault("regions", {})[label] = entry
+		Check(a <= e and c <= f and d <= g, "分区范围无效")
+		entry = compareBlocks(ra, rb)
+		if "grade" in config:
+			entry["by_grade"] = compareByGrade(ra, rb, config["grade"])
+		result.setdefault("regions", {})[label] = entry
 	lo, hi = config.get("roi", result["reference"]["occupied"])
 	writeHeightMap(out, ref, model, lo, hi)
 	(out / "comparison.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
