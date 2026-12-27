@@ -1,4 +1,4 @@
-"""按房间用途沿墙布置设施，保留门口、窗前和通行空间。"""
+"""按设施清单沿墙布置设施，保留门口、窗前和通行空间。"""
 
 from collections import deque
 
@@ -6,20 +6,8 @@ from build_helper import AddPos, BlockPos
 from plan_io import Check
 from registry import BlockRegistry
 
-layouts = {
-	"classroom": ("lectern", "bookshelf", "cartography_table", "bookshelf"),
-	"clinic": ("cauldron", "barrel", "white_concrete", "brewing_stand"),
-	"laundry": ("cauldron", "barrel", "loom"),
-	"bakery": ("barrel", "smoker", "crafting_table", "furnace"),
-	"forge": ("blast_furnace", "smithing_table", "anvil", "barrel"),
-	"study": ("bookshelf", "lectern", "cartography_table", "barrel"),
-	"library": ("bookshelf", "cartography_table", "bookshelf"),
-	"workshop": ("crafting_table", "smithing_table", "barrel"),
-	"storage": ("barrel", "barrel", "barrel", "barrel"),
-	"office": ("cartography_table", "bookshelf", "oak_planks"),
-	"kitchen": ("crafting_table", "barrel", "smoker"),
-}
 steps = ((1, 0), (-1, 0), (0, 1), (0, -1))
+faces = ("east", "west", "south", "north")
 
 
 def roomSize(lo, hi):
@@ -55,6 +43,32 @@ def roomFloor(blocks, lo, hi, stand):
 	}
 
 
+def checkFronts(blocks, rows, area, lo, hi, checkPos):
+	Check(isinstance(rows, list), "操作面应为列表")
+	results = []
+	for row in rows:
+		pos = checkPos(row["pos"])
+		Check(all(a <= v <= b for a, v, b in zip(lo, pos, hi)), f"设施 {pos} 在房间外")
+		name, states = blocks.get(pos, ("air", ()))
+		expected = row["block"]
+		side = row["side"]
+		Check(expected in BlockRegistry and expected != "air" and side in faces, f"设施 {pos} 名称或操作面无效")
+		dx, dz = steps[faces.index(side)]
+		target = (pos[0] + dx, lo[1], pos[2] + dz)
+		props = dict(states)
+		actual = None
+		if name in ("furnace", "blast_furnace", "smoker", "lectern"):
+			actual = props.get("minecraft:cardinal_direction")
+		elif name == "barrel":
+			actual = ("down", "up", "north", "south", "west", "east")[props["facing_direction"]]
+		results.append({
+			"pos": pos, "block": name, "expected": expected, "side": side, "facing": actual,
+			"stand": target, "reachable": target in area,
+			"passed": name == expected and actual in (None, side) and target in area,
+		})
+	return results
+
+
 def RoomAccess(blocks, row, checkPos, stand):
 	"""核验房间入口、可达面积和设施。"""
 	lo, hi = map(checkPos, (row["from"], row["to"]))
@@ -81,11 +95,15 @@ def RoomAccess(blocks, row, checkPos, stand):
 					seen.add(p)
 					counts[name] += 1
 	missing = {k: n - counts[k] for k, n in needs.items() if n > counts[k]}
-	return {
+	result = {
 		"kind": "room", "id": row["id"], "entry": start, "area": len(area),
 		"minimum": minimum, "fixtures": counts, "missing": missing,
 		"passed": len(area) >= minimum and not missing,
 	}
+	if "fronts" in row:
+		result["fronts"] = checkFronts(blocks, row["fronts"], area, lo, hi, checkPos)
+		result["passed"] &= all(front["passed"] for front in result["fronts"])
+	return result
 
 
 def wallRun(candidates, area, entry, length):
@@ -110,13 +128,13 @@ def wallRun(candidates, area, entry, length):
 	raise ValueError("没有足够的连续墙面，请调整预留位置或逐件布置")
 
 
-def placeFixture(task, key, furniture, pos, direction):
-	block = furniture.get(key, key)
-	if key not in furniture and key in ("barrel", "smoker", "furnace", "blast_furnace", "lectern", "anvil"):
+def placeFixture(task, key, pos, direction):
+	block = key
+	if isinstance(key, str) and key not in task.palette and key in ("barrel", "smoker", "furnace", "blast_furnace", "lectern", "anvil"):
 		if key == "barrel":
 			states = {"facing_direction": (5, 4, 3, 2)[direction]}
 		else:
-			states = {"minecraft:cardinal_direction": ("east", "west", "south", "north")[direction]}
+			states = {"minecraft:cardinal_direction": faces[direction]}
 		block = {"name": key, "states": states}
 	Check(task.resolveBlock(block)[0] != "air", "设施不能使用空气")
 	task.newBlockWriter({"block": block})(pos)
@@ -131,12 +149,10 @@ def FurnishRoom(task, part, offset):
 
 	lo, hi = position(part["from"]), position(part["to"])
 	entry = position(part["entry"])
-	kind = part["purpose"]
-	Check(kind in layouts, "房间用途无效")
+	items = part.get("furniture")
+	Check(isinstance(items, list) and items, "room.furniture 需要非空设施列表")
 	arrangement = part.get("arrangement", "spread")
 	Check(arrangement in ("spread", "run"), "室内布置方式无效")
-	furniture = part.get("furniture", {})
-	Check(set(furniture) <= set(layouts[kind]), "设施替换项与用途不符")
 	cells = roomFloor(task.blocks, lo, hi, canStand)
 	area = reachableArea(cells, entry)
 	reserved = {entry, *map(position, part.get("keep", []))}
@@ -161,9 +177,9 @@ def FurnishRoom(task, part, offset):
 		candidates.append((x, y, z))
 
 	if arrangement == "run":
-		row, direction = wallRun(candidates, area, entry, len(layouts[kind]))
-		for key, pos in zip(layouts[kind], row):
-			placeFixture(task, key, furniture, pos, direction)
+		row, direction = wallRun(candidates, area, entry, len(items))
+		for key, pos in zip(items, row):
+			placeFixture(task, key, pos, direction)
 		return
 
 	placed = []
@@ -171,7 +187,7 @@ def FurnishRoom(task, part, offset):
 	def distance(p):
 		return min(abs(p[0] - q[0]) + abs(p[2] - q[2]) for q in [entry, *placed])
 
-	for key in layouts[kind]:
+	for key in items:
 		for p in sorted(candidates, key=distance, reverse=True):
 			left = area - {p}
 			if reachableArea(left, entry) != left:
@@ -181,9 +197,10 @@ def FurnishRoom(task, part, offset):
 			area = left
 			candidates.remove(p)
 			placed.append(p)
-			x, y, z = p
-			i = next(j for j, (dx, dz) in enumerate(steps) if (x + dx, y, z + dz) in left)
-			placeFixture(task, key, furniture, p, i)
 			break
 		else:
 			raise ValueError(f"房间没有足够的可用墙边位置放置 {key}")
+	# 后放的家具可能占用先前的站位，待整组落位后统一朝向剩余通道。
+	for key, (x, y, z) in zip(items, placed):
+		i = next(j for j, (dx, dz) in enumerate(steps) if (x + dx, y, z + dz) in area)
+		placeFixture(task, key, (x, y, z), i)

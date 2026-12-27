@@ -2,6 +2,7 @@
 
 from itertools import product
 from math import isqrt, sqrt
+from random import Random
 
 from plan_io import Check
 
@@ -12,9 +13,51 @@ def BlockPos(v):
 	return tuple(v)
 
 
+def BlockBounds(blocks):
+	"""返回已占用方块的 XYZ 闭区间。"""
+	return [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
+
+
 def AddPos(a, b):
 	"""将区块偏移加到世界坐标上。"""
 	return a[0] + b[0], a[1] + b[1], a[2] + b[2]
+
+
+def GroupParts(part, offset):
+	"""逐次返回阵列偏移与选中的子构件。固定顺序用于还原，种子只用于可变样段。"""
+	offset = AddPos(offset, BlockPos(part.get("offset", [0, 0, 0])))
+	step = BlockPos(part.get("step", [0, 0, 0]))
+	count = part.get("count", 1)
+	Check(type(count) is int and 1 <= count <= 10000, "阵列重复次数无效")
+	children = part.get("parts") or ([part["part"]] if "part" in part else [])
+	Check(isinstance(children, list) and children, "分组或阵列缺少子构件")
+	order = part.get("order")
+	if "order" in part or "variant_seed" in part:
+		Check(part.get("type") == "repeat" and "part" not in part, "样段选择仅用于 repeat.parts")
+		options = {}
+		for child in children:
+			Check(isinstance(child, dict), "候选样段必须是图元对象")
+			key = child.get("label")
+			Check(isinstance(key, str) and key.strip() and key not in options, "候选样段需要唯一的名称")
+			options[key] = child
+		if "order" in part:
+			Check("variant_seed" not in part and isinstance(order, list) and len(order) == count
+				and all(isinstance(k, str) and k in options for k in order), "样段顺序与名称或次数不符")
+		else:
+			seed = part["variant_seed"]
+			Check(type(seed) is int and len(options) >= 2, "变化阵列需要整数种子及至少两个样段")
+			rng = Random(seed)
+			order = []
+			keys = sorted(options)
+			while len(order) < count:
+				batch = keys.copy()
+				rng.shuffle(batch)
+				if order and batch[0] == order[-1]:
+					batch[0], batch[1] = batch[1], batch[0]
+				order.extend(batch)
+	for i in range(count):
+		yield offset, children if order is None else (options[order[i]],)
+		offset = AddPos(offset, step)
 
 
 def drawRoundPart(p, kind, center, setBlock):
@@ -47,10 +90,18 @@ def drawArch(p, xs, ys, zs, setBlock):
 	width = len(xs) if axis == "x" else len(zs)
 	rise = p.get("rise", width // 2)
 	Check(width >= 3 and type(rise) is int and 1 <= rise < len(ys), "拱门跨度或拱高无效")
+	shape = p.get("shape", "round")
+	Check(shape in ("round", "pointed"), "拱形应为 round 或 pointed")
 	for x, z in product(xs, zs):
 		i = x - xs.start if axis == "x" else z - zs.start
 		u = 2 * i / (width - 1) - 1
-		top = ys[-1] - rise + round(rise * sqrt(max(0, 1 - u * u)))
+		if shape == "pointed":
+			# 两段圆弧在中央相交。偶数跨度的两个中列共用拱顶。
+			t = min(i, width - 1 - i) / ((width - 1) // 2)
+			height = sqrt(t * (4 - t) / 3)
+		else:
+			height = sqrt(max(0, 1 - u * u))
+		top = ys[-1] - rise + round(rise * height)
 		for y in range(ys.start, top + 1):
 			setBlock((x, y, z))
 

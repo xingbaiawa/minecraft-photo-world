@@ -175,7 +175,3 @@ def ReadMCWorld(path):
 			Check(len(blocks) <= 8000000, "选区超过 800 万个非空气方块")
 	Check(blocks, "选区内没有主世界方块")
 	return blocks, bounds
-
-
-# 兼容旧方案脚本的导入名。
-read = ReadMCWorld

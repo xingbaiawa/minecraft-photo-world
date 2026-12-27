@@ -11,6 +11,7 @@ ClientVersion = list(map(int, GameVersion.split("."))) + [0, 0]
 NetworkVersion = catalog["protocol"]
 BlockVersion = catalog["block_version"]
 BlockRegistry = catalog["blocks"]
+Leaves = {k for k, info in BlockRegistry.items() if "persistent_bit" in info.get("states", {})}
 Lanterns = {k for k in BlockRegistry if k == "lantern" or k.endswith(("soul_lantern", "copper_lantern"))}
 
 

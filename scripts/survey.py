@@ -503,6 +503,8 @@ def bindCheckpoints(plan, resolveMarker):
 		row["goals"] = list(map(resolveMarker, row["goals"]))
 	for row in plan.get("quality", {}).get("rooms", []):
 		row["entry"] = resolveMarker(row["entry"])
+		for front in row.get("fronts", []):
+			front["pos"] = resolveMarker(front["pos"])
 	for name in ("lights", "landmarks"):
 		for row in plan.get("quality", {}).get(name, []):
 			row["pos"] = resolveMarker(row["pos"])
@@ -565,6 +567,9 @@ def bindPartPosition(part, site, resolveMarker):
 
 def partMaterials(part):
 	kind = part.get("type")
+	if kind == "terrain":
+		for pad in part.get("terraces", []):
+			yield pad.get("surface")
 	if kind == "road" and "grade" in part:
 		yield part["grade"]["fill"]
 	if kind == "pattern":
@@ -576,7 +581,7 @@ def partMaterials(part):
 			for field in ("wall", "glass", "trim", "mullion", "canopy", "infill"):
 				yield row.get(field)
 	if kind == "room":
-		yield from part.get("furniture", {}).values()
+		yield from part.get("furniture", [])
 	if kind in FeatureTypes:
 		for field in (
 			"frame", "wall", "glass", "trim", "mullion", "ridge", "cover", "gable",
@@ -649,11 +654,6 @@ def BindTemplate(template, report):
 		if "assumption" in record:
 			plan.setdefault("inference_notes", []).append(f"{key}: {record['assumption']}")
 	return plan
-
-
-# 兼容旧方案脚本的导入名。
-survey = SurveyViews
-bind = BindTemplate
 
 
 def main():

@@ -5,7 +5,16 @@ from math import floor
 
 from materials import FlowerColors
 from plan_io import Check, IsNumberList
-from registry import IsHalfSlab, Lanterns
+from registry import IsHalfSlab, Lanterns, Leaves
+
+furnitureBoxes = {
+	"flower_pot": ((0.3125, 0, 0.3125, 0.6875, 0.375, 0.6875),),
+	"bed": ((0, 0.1875, 0, 1, 0.5625, 1), (0.0625, 0, 0.0625, 0.9375, 0.1875, 0.9375)),
+	"lectern": (
+		(0, 0, 0, 1, 0.125, 1), (0.25, 0.125, 0.25, 0.75, 0.875, 0.75),
+		(0, 0.875, 0, 1, 1, 1),
+	),
+}
 
 
 def textureNoise(a, b, c):
@@ -37,7 +46,7 @@ def blockConnections(blocks, pos, name):
 			return False
 		if other.endswith(("_pane", "_fence", "_bars")):
 			return other == name or other.endswith("_pane") and name.endswith("_pane")
-		return not IsHalfSlab(other) and not other.endswith(("_leaves", "_carpet"))
+		return not IsHalfSlab(other) and other not in Leaves and not other.endswith("_carpet")
 
 	arms = tuple(
 		joins(blocks.get((x + i, y, z + k), ("air",))[0]) for i, k in ((1, 0), (-1, 0), (0, 1), (0, -1))
@@ -67,6 +76,8 @@ def edgeBox(direction, depth):
 @lru_cache(2048)
 def ShapeBoxes(name, states):
 	"""ShapeBoxes 按放置状态生成局部碰撞盒，坐标范围为 0 到 1。"""
+	if name in furnitureBoxes:
+		return furnitureBoxes[name]
 	props = dict(states)
 	if name.endswith("_chain"):
 		axis = "xyz".index(props.get("pillar_axis", "y"))
@@ -154,7 +165,7 @@ def NewSunlight(blocks, config):
 	skip = set(FlowerColors) | {"water", "glass", "flowing_water", "torch", "ladder"}
 	def solid(x, y, z):
 		block = blocks.get((x, y, z))
-		return block and block[0] not in skip and not block[0].endswith(("_glass", "_pane", "_leaves"))
+		return block and block[0] not in skip and block[0] not in Leaves and not block[0].endswith(("_glass", "_pane"))
 
 	@lru_cache(65536)
 	def lightAt(pos):
@@ -182,10 +193,12 @@ def SampleTexture(m, props, pos, hit, light, colors):
 	alpha = 1.0
 	level = light * (0.97 + 0.06 * grain)
 	rgb = colors.get(m, (137, 136, 138))
-	if m.endswith("_leaves"):
+	if m in Leaves:
 		cluster = textureNoise(u // 3, v // 3, seed)
 		if 0.68 * grain + 0.32 * cluster < 0.35:
 			return rgb, 0.0
+		if m == "azalea_leaves_flowered":
+			rgb = (224, 147, 194) if cluster > 0.86 else colors.get("azalea_leaves", (90, 132, 58))
 		level *= 0.71 + 0.38 * cluster + 0.31 * grain
 	elif m == "glass" or m.endswith(("_glass", "_pane")):
 		border = min(u, v, 15 - u, 15 - v) == 0
@@ -217,6 +230,29 @@ def SampleTexture(m, props, pos, hit, light, colors):
 			level *= 0.73
 		else:
 			level *= 0.9 + 0.17 * textureNoise(u // 6, v, seed)
+	elif m in ("furnace", "smoker", "blast_furnace") and face != 1:
+		side = (("west", "east"), (), ("north", "south"))[face][hit[face] - pos[face] > 0.5]
+		if ("minecraft:cardinal_direction", side) in props:
+			if 2 <= u <= 13 and (2 <= v <= 5 or 8 <= v <= 12):
+				level *= 0.27 if m != "blast_furnace" or u % 3 else 0.74
+			elif v in (0, 6, 14, 15) or u in (0, 15):
+				level *= 0.69
+		elif m == "smoker" and v % 5 < 2:
+			level *= 0.6
+	elif m == "barrel":
+		axis = (1, 1, 2, 2, 0, 0)[dict(props)["facing_direction"]]
+		if face == axis:
+			level *= 0.57 if min(u, v, 15 - u, 15 - v) < 2 else 0.85 if u % 4 == 0 else 1.12
+		else:
+			if (u if axis == a else v) in (2, 3, 12, 13):
+				rgb = (72, 66, 62)
+			elif (v if axis == a else u) % 4 == 0:
+				level *= 0.7
+	elif m == "crafting_table":
+		if face == 1 and (u in (1, 5, 10, 14) or v in (1, 5, 10, 14)):
+			level *= 0.43
+		elif face != 1 and (u < 3 or u > 12 or v in (0, 12, 15)):
+			level *= 0.54
 	elif m == "bookshelf" and face != 1:
 		if v % 8 in (0, 7):
 			rgb = colors["oak_planks"]

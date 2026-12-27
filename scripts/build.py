@@ -11,14 +11,14 @@ if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bedrock import WriteMCWorld
-from build_helper import BlockPos
+from build_helper import BlockBounds, BlockPos
 from build_task import CompilePlan
 from inspect_world import VerifyWorld
 from plan_io import Check, ReadJSON, WriteJSON
 from preview import RenderViews
 from quality import CheckQuality, FindUnreachable, ResolveSpawn, ValidateQuality
 from registry import GameVersion, NetworkVersion
-from site_scale import CheckSiteSize
+from site_scale import CheckSiteSize, DistrictReport
 
 
 def CheckWalkPath(blocks, plan):
@@ -36,7 +36,7 @@ def BuildWorld(source, folder, force=False, checkSize=False, workers=0):
 	planting = []
 	groups = {}
 	blocks = CompilePlan(plan, planting, groups)
-	bounds = [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
+	bounds = BlockBounds(blocks)
 	size = None
 	if "site_target" in plan:
 		size = CheckSiteSize(bounds, plan["site_target"], plan.get("exact_size", False))
@@ -89,6 +89,8 @@ def BuildWorld(source, folder, force=False, checkSize=False, workers=0):
 		report["site_size"] = size
 	if groups:
 		report["group_sizes"] = groups
+	if "district" in plan:
+		report["district"] = DistrictReport(plan, groups)
 	# 先在同一文件系统内写出并回读，全部通过后再放入输出目录。
 	with tempfile.TemporaryDirectory(dir=folder) as d:
 		temp = Path(d) / out.name
@@ -119,20 +121,6 @@ def BuildWorld(source, folder, force=False, checkSize=False, workers=0):
 		len(quality["no_jump"]["missed"]),
 	)
 	return out
-
-
-# 兼容已有方案脚本的函数名及关键字参数。
-def compile_plan(plan, vegetation_report=None, group_report=None):
-	"""保留旧入口并转调规范化的编译接口。"""
-	return CompilePlan(plan, vegetation_report, group_report)
-
-
-walk = CheckWalkPath
-
-
-def build(source, folder, force=False, check_size=False):
-	"""保留旧构建接口及 check_size 关键字。"""
-	return BuildWorld(source, folder, force, check_size)
 
 
 def main():

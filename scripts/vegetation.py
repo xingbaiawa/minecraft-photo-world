@@ -6,6 +6,7 @@ from random import Random
 from custom_tree import BuildCustomTree
 from materials import FlowerColors, ParseBlock
 from plan_io import Check
+from registry import Leaves
 
 SoilBlocks = {"grass_block", "dirt", "coarse_dirt", "podzol", "dirt_with_roots", "moss_block"}
 # 高度只计竖直原木，树梢的叶片另算。
@@ -215,7 +216,7 @@ def hedgeColumns(x0, z0, length, span, front, style, seed, height, base, accent,
 		u += run
 
 
-def PlantTrees(blocks, jobs, protected, resolve, report=None):
+def PlantTrees(blocks, jobs, protected, resolve, report=None, sourceMap=None, paths=None):
 	"""结构全部落位后再种植，保留已有方块及通行净空。"""
 	foliage = set()
 	bases = set()
@@ -248,16 +249,18 @@ def PlantTrees(blocks, jobs, protected, resolve, report=None):
 		for pos, (m, _) in candidate.items():
 			if not canPlant(pos) or pos in blocks and (pos not in foliage or m.endswith("_log")):
 				return f"{pos} 有障碍或超出范围"
-			if m.endswith("_leaves"):
+			if m in Leaves:
 				u, v, w = pos
 				for level in (v - 1, v - 2):
 					below = blocks.get((u, level, w))
-					if below and below[0] not in SoilBlocks and not below[0].endswith("_leaves"):
+					if below and below[0] not in SoilBlocks and below[0] not in Leaves:
 						return f"{pos} 下方净空不足"
 		for pos, value in candidate.items():
 			if pos not in blocks:
 				blocks[pos] = value
-				if value[0].endswith("_leaves"):
+				if sourceMap is not None:
+					sourceMap[pos] = paths[id(p)]
+				if value[0] in Leaves:
 					foliage.add(pos)
 		bases.update(feet)
 		return None
@@ -273,12 +276,14 @@ def PlantTrees(blocks, jobs, protected, resolve, report=None):
 			if pos in blocks or not canPlant(pos):
 				break
 			blocks[pos] = material
+			if sourceMap is not None:
+				sourceMap[pos] = paths[id(p)]
 			count += 1
 		return count
 
 	def leaf(key):
 		value = resolve(key)
-		Check(value[0].endswith("_leaves"), "绿篱应使用树叶方块")
+		Check(value[0] in Leaves, "绿篱应使用树叶方块")
 		props = dict(value[1])
 		props.update(persistent_bit=True, update_bit=False)
 		return value[0], tuple(sorted(props.items()))

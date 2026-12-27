@@ -315,10 +315,6 @@ def FitCamera(data):
 	return cam
 
 
-# 兼容旧方案脚本的导入名。
-project = ProjectPoint
-
-
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("input", type=Path)

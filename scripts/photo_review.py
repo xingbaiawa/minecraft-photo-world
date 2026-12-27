@@ -15,6 +15,7 @@ if __name__ == "__main__":
 from archive import ReadMCWorld
 from build_task import CompilePlan
 from camera_batch import RenderCameras
+from build_helper import BlockBounds
 from plan_io import Check, IsNumberList, ReadJSON, WriteJSON
 from quality import AuditPlan, ValidateQuality
 from pose import Calibrated, FitCamera, OrthoWidth
@@ -87,7 +88,7 @@ def renderKey(plan, prefix):
 
 
 def renderSeries(plan, blocks, views, dest, prefix, width, workers, previous=None, bounds=None):
-	bounds = bounds or [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
+	bounds = bounds or BlockBounds(blocks)
 	cameras, paths, stamps = [], [], []
 	prior = {}
 	if previous:

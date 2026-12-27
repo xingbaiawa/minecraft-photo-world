@@ -5,7 +5,10 @@ from math import ceil, floor, hypot, sin, cos, atan2
 from plan_io import Check, IsNumberList
 from streets import ExpandStreet, StreetFeatures
 
-FeatureTypes = {"footprint", "basin", "profile_wall", "facade", "ridge_roof", "terrain", "road", "pattern", *StreetFeatures}
+FeatureTypes = {
+	"footprint", "basin", "profile_wall", "facade", "ridge_roof", "eave_roof",
+	"terrain", "road", "pattern", *StreetFeatures,
+}
 
 
 def rangeInt(n, lo, hi):
@@ -172,6 +175,109 @@ def buildRidgeRoof(p):
 					yield blockBox(u, [u[0], h - 1, u[2]], p["gable"])
 
 
+def buildEaveRoof(p):
+	"""按檐至脊的逐排升高量铺四坡屋面，角部按到两条檐边的较大距离起翘。"""
+	x, y, z = gridPos(p["from"])
+	a, b, c = gridPos(p["to"])
+	width, depth = a - x + 1, c - z + 1
+	Check(3 <= min(width, depth) and max(width, depth) <= 512 and 0 <= b - y <= 383, "四坡屋面尺寸无效")
+	last = (min(width, depth) - 1) // 2
+	profile = p["profile"]
+	lift = p.get("lift", [])
+	Check(isinstance(profile, list) and len(profile) == last + 1, "每排应有一个檐脊高度")
+	Check(isinstance(lift, list) and len(lift) <= last, "起翘范围不能延伸到正脊")
+	for heights in (profile, lift):
+		for value in heights:
+			rangeInt(value, 0, b - y)
+	Check(profile[0] == 0 and profile[-1] == b - y, "断面首尾应与檐脊高度一致")
+	Check(all(0 <= j - i <= 1 for i, j in zip(profile, profile[1:])), "相邻屋面应持平或升高一格")
+	Check(all(0 <= i - j <= 1 for i, j in zip(lift, lift[1:] + [0])), "角部向内应持平或降低一格")
+	Check(all(profile[i] + n <= b - y for i, n in enumerate(lift)), "起翘高于正脊")
+	cover = p["cover"]
+	ridge = p.get("ridge", cover)
+
+	def section(u, v):
+		i, j = min(u - x, a - u), min(v - z, c - v)
+		row, corner = min(i, j), max(i, j)
+		top = y + profile[row] + (lift[corner] if corner < len(lift) else 0)
+		return top, ridge if i == j or row == last else cover, row == 0
+
+	# 合并同一排的连续格，避免为每格创建一次写入器。
+	for v in range(z, c + 1):
+		start = x
+		current = section(x, v)
+		for u in range(x + 1, a + 2):
+			nextSection = section(u, v) if u <= a else None
+			if nextSection == current:
+				continue
+			top, material, edge = current
+			yield blockBox((start, max(y, top - 1), v), (u - 1, top, v), material)
+			if edge and "trim" in p:
+				yield blockBox((start, top + 1, v), (u - 1, top + 1, v), p["trim"])
+			start, current = u, nextSection
+
+
+def gradeTerraces(p, heights, w, d):
+	"""先固定台面，再对交叠的缓坡做加权过渡。水下原地形保持不变。"""
+	x, y, z = p["origin"]
+	water = p.get("water_y")
+	pads = p.get("terraces", [])
+	Check(isinstance(pads, list), "台地应为数组")
+	flat, slopes = {}, {}
+	work = 0
+	for index, pad in enumerate(pads):
+		Check(isinstance(pad, dict) and {"from", "to", "y"} <= pad.keys(), f"台地 {index} 缺少范围或标高")
+		u, v = gridPos(pad["from"], 2)
+		a, b = gridPos(pad["to"], 2)
+		level = rangeInt(pad["y"], y, 319)
+		radius = rangeInt(pad.get("blend", 4), 0, 64)
+		limit = rangeInt(pad.get("limit", 383), 0, 383)
+		Check(u <= a and v <= b, f"台地 {index} 的两角应递增")
+		Check(water is None or level > water, f"台地 {index} 低于或等于水面")
+		left, right = max(0, u - x - radius), min(w, a - x + radius)
+		near, far = max(0, v - z - radius), min(d, b - z + radius)
+		if left > right or near > far:
+			continue
+		work += (right - left + 1) * (far - near + 1)
+		Check(work <= 4000000, "台地覆盖过多，请拆分地形")
+		for i in range(left, right + 1):
+			dx = max(u - x - i, x + i - a, 0)
+			for j in range(near, far + 1):
+				dz = max(v - z - j, z + j - b, 0)
+				key = i, j
+				h = heights[key]
+				if not (dx or dz):
+					if water is not None and h < water:
+						raise ValueError(f"台地 {index} 侵入水体 {(x + i, z + j)}")
+					if abs(level - h) > limit:
+						raise ValueError(f"台地 {index} 在 {(x + i, z + j)} 挖填超过 {limit} 格")
+					spec = level, pad.get("surface", p["surface"])
+					if key in flat and flat[key] != spec:
+						raise ValueError(f"台地 {index} 在 {(x + i, z + j)} 重叠冲突")
+					flat[key] = spec
+					continue
+				if not radius or key in flat or (water is not None and h < water):
+					continue
+				t = hypot(dx, dz) / (radius + 1)
+				if t >= 1:
+					continue
+				# 越靠近某座台地越接近其标高，边缘平滑回到原高程。
+				weight = round(65536 * (1 - t) ** 2 * (1 + 2 * t))
+				if weight:
+					total, count, peak, bound = slopes.get(key, (0, 0, 0, 383))
+					slopes[key] = total + level * weight, count + weight, max(peak, weight), min(bound, limit)
+	for key, (total, count, peak, limit) in slopes.items():
+		if key not in flat:
+			h = heights[key]
+			change = floor((total / count - h) * peak / 65536 + 0.5)
+			if abs(change) > limit:
+				raise ValueError(f"台地缓坡在 {(x + key[0], z + key[1])} 挖填超过 {limit} 格")
+			heights[key] += change
+	for key, (level, _) in flat.items():
+		heights[key] = level
+	return flat
+
+
 def buildTerrain(p):
 	"""高程采用双线性插值，起伏在网格边界处衰减到零。"""
 	x, y, z = gridPos(p["origin"])
@@ -224,12 +330,15 @@ def buildTerrain(p):
 		return blockBox((x + i, low, z + j), (x + i, high, z + j), block)
 
 	heights = {(i, j): heightAt(i, j) for i in range(w + 1) for j in range(d + 1)}
+	flat = gradeTerraces(p, heights, w, d)
 	threshold = rangeInt(p.get("cliff", 2), 1, 64)
 	for (i, j), h in heights.items():
 		Check(y <= h <= 319, "地形超出高度范围")
 		slope = max(abs(h - heights.get((i + u, j + v), h)) for u, v in ((1, 0), (-1, 0), (0, 1), (0, -1)))
 		shore = level is not None and h <= level + 1
 		cap = p["rock"] if slope >= threshold else p.get("bank", "sandstone") if shore else p["surface"]
+		if (i, j) in flat:
+			cap = flat[i, j][1]
 
 		if h > y:
 			yield fillColumn(i, j, y, h - 1, p["rock"])
@@ -377,6 +486,7 @@ def ExpandFeature(part):
 		"facade": buildFacade,
 		"pattern": buildPattern,
 		"ridge_roof": buildRidgeRoof,
+		"eave_roof": buildEaveRoof,
 		"terrain": buildTerrain,
 		"road": buildRoad,
 	}[part["type"]](part)

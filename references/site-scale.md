@@ -39,7 +39,6 @@ layout.svg 图上方为 −Z，蓝点是主立面地标，红色是包围框相�
     }
 
 - 新图使用 extent 的两对外边缘坐标，按小值到大值填写。axes 指向源平面横、纵坐标增加的世界方向，支持调换 X、Z 和翻转。origin 为输出的最小 [x,z]，默认 [0,0]。斜向建筑按局部轴重绘，zones 只表示其轴对齐外框。
-- 旧方案把 extent 换为构建报告中的 bounds，例如 [[-10,60,5],[89,78,74]]。它是包含两端的 XYZ 坐标，宽 100、深 70，默认保留最小 XZ。span、zones 和 points 此时都用旧平面单位。第 0 到第 9 格的外边缘是 0 和 10，中心是 0.5 到 9.5。两条标线中心间距按坐标相减。地标在新旧方案中必须取同一种边界。
 - references 中 span 是源平面上的距离，blocks 是目标格数。例 {"reference":"front","kind":"grid","span":160,"face":"wall","axis":"x"} 从实测的 wall 整边读取格数，不能用局部计数跨度替代整边。例 {"reference":"width","kind":"target","span":400,"blocks":120} 将整图宽指定为 120 格。check 为 true 的行只作复核。
 - 优先级为 target、grid、design。同级每个 reference 取最长一段，各物体的 blocks/span 取中位数。只有 design 会按 minimum 的最大比例抬高下限。检查 raised_to_minimum 和 review，复看出现偏差的地标。若定位模糊，改用更长的尺度依据。无法兼顾实测尺寸和通行时调整内部布局。
 - 目标、格网、设计跨度的复核容差分别是半格、0.75 格、1 格与 12% 中的较大者。同级拟合依据超差会报告 conflict 并阻止绑定。复核段和次级依据超差列在 review 中。不要用两个方向不同的倍率硬凑尺寸。

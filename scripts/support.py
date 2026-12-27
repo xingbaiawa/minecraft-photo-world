@@ -131,10 +131,6 @@ def CheckSupport(blocks, limit=20):
 	}
 
 
-# 兼容旧方案脚本的导入名。
-inspect = CheckSupport
-
-
 def main():
 	from archive import ReadMCWorld
 	from build_task import CompilePlan

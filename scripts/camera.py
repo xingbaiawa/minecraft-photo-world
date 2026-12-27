@@ -11,11 +11,12 @@ if __name__ == "__main__":
 from archive import ReadMCWorld
 from camera_scene import BlockVolume, NewBlockVolume
 from materials import FlowerColors
+from build_helper import BlockBounds
 from plan_io import Check, ReadJSON
 from pose import HorizontalSign, ImageFrame, OrthoWidth
 from preview import PreviewColors, WritePNG
 from registry import IsHalfSlab, Lanterns
-from texture import HitBoxes, NewConnectionLookup, NewSunlight, SampleTexture, ShapeBoxes
+from texture import HitBoxes, NewConnectionLookup, NewSunlight, SampleTexture, ShapeBoxes, furnitureBoxes
 
 
 def NewRayTracer(blocks, config):
@@ -183,7 +184,7 @@ def NewRayTracer(blocks, config):
 				if not result:
 					continue
 				t, light = result
-			elif m in Lanterns or m == "ladder" or m.endswith(("_chain", "_wall", "trapdoor", "_door", "_pressure_plate")):
+			elif m in Lanterns or m in furnitureBoxes or m == "ladder" or m.endswith(("_chain", "_wall", "trapdoor", "_door", "_pressure_plate")):
 				boxes = ShapeBoxes(m, props)
 				result = HitBoxes((x, y, z), boxes, eye, (dx, dy, dz), t, min(tx, ty, tz))
 				if not result:
@@ -315,10 +316,6 @@ def RenderCamera(blocks, config, target, colors=None, rows=None):
 	WritePNG(target, w, h, pixels)
 
 
-# 兼容旧方案脚本的导入名。
-render_camera = RenderCamera
-
-
 def alignBlocks(blocks, cfg):
 	# 坐标换轴时，原木轴向和踏步高边也要跟着旋转。
 	align = cfg["alignment"]
@@ -371,7 +368,7 @@ def main():
 		colors = plan.get("colors", {})
 	if "alignment" in cfg:
 		blocks = alignBlocks(blocks, cfg)
-	bounds = [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
+	bounds = BlockBounds(blocks)
 	RenderCamera(NewBlockVolume(blocks, bounds), cfg, args.png, colors)
 
 

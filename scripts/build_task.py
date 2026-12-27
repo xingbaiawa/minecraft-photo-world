@@ -1,11 +1,11 @@
 """展开建筑方案，按图元顺序落块并统计分区。"""
 
-from build_helper import AddPos, BlockPos, DrawPart
+from build_helper import AddPos, BlockPos, DrawPart, GroupParts
 from features import ExpandFeature, FeatureTypes
 from materials import NewBlockMixer, ParseBlock
 from plan_io import Check
 from rooms import FurnishRoom
-from site_scale import BuildingTargets, MeasureGroups
+from site_scale import BuildingTargets, MeasureDistrict, MeasureGroups
 from vegetation import PlantTrees
 
 
@@ -16,11 +16,32 @@ def ResolveMaterial(key, palette):
 	return block["name"], tuple(sorted(block.get("states", {}).items()))
 
 
+def WalkParts(parts, prefix=""):
+	"""按方案顺序列出可选部件，自动生成的细节归属原图元。"""
+	for index, part in enumerate(parts, 1):
+		Check(isinstance(part, dict), "部件应为对象")
+		kind = part.get("type", "box")
+		name = str(part.get("label") or part.get("id") or f"{kind}-{index}")
+		path = f"{prefix}/{name}" if prefix else name
+		yield part, path, name
+		if kind in ("group", "repeat"):
+			children = part.get("parts") or ([part["part"]] if "part" in part else [])
+			yield from WalkParts(children, path)
+
+
 class BuildTask:
 	"""维护一次方案编译中的方块、分区与种植状态。"""
 
-	def __init__(self, plan, targets):
+	def __init__(self, plan, targets, sourceMap=None, selection=None):
 		self.blocks = {}
+		self.sourceMap = sourceMap
+		self.sourcePath = ""
+		self.paths = {}
+		if sourceMap is not None or selection:
+			parts = plan.get("parts", []) + plan.get("blocks", [])
+			for part, path, _ in WalkParts(parts):
+				include = not selection or path == selection or path.startswith(selection + "/") or selection.startswith(path + "/")
+				self.paths[id(part)] = path if include else None
 		self.planting = []
 		self.palette = plan.get("palette", {})
 		self.layout = plan.get("building_layout")
@@ -44,6 +65,8 @@ class BuildTask:
 		blend = NewBlockMixer(p["mix"], p.get("seed", 0), self.resolveBlock) if "mix" in p else None
 		single = None if blend else self.resolveBlock(p["block"])
 		blocks, targets, owners, label = self.blocks, self.targets, self.owners, self.label
+		sourceMap = self.sourceMap
+		source = self.sourcePath
 
 		def setBlock(pos):
 			b = blend(pos) if blend else single
@@ -52,8 +75,12 @@ class BuildTask:
 				raise ValueError(f"坐标 {pos} 超出主世界范围")
 			if b[0] == "air":
 				blocks.pop(pos, None)
+				if sourceMap is not None:
+					sourceMap.pop(pos, None)
 			else:
 				blocks[pos] = b
+				if sourceMap is not None:
+					sourceMap[pos] = source
 			if targets:
 				if label in targets and b[0] != "air":
 					owners[pos] = label
@@ -65,15 +92,9 @@ class BuildTask:
 		return setBlock
 
 	def expandGroup(self, p, offset):
-		offset = AddPos(offset, BlockPos(p.get("offset", [0, 0, 0])))
-		count = p.get("count", 1)
-		step = BlockPos(p.get("step", [0, 0, 0]))
-		Check(type(count) is int and 1 <= count <= 10000, "阵列重复次数无效")
-		children = p.get("parts") or [p["part"]]
-		for _ in range(count):
+		for shift, children in GroupParts(p, offset):
 			for child in children:
-				self.expandPart(child, offset)
-			offset = AddPos(offset, step)
+				self.expandPart(child, shift)
 
 	def queuePlanting(self, p, offset):
 		kind = p["type"]
@@ -89,6 +110,19 @@ class BuildTask:
 		self.planting.append((p, tuple(map(min, a, c)), tuple(map(max, a, c))))
 
 	def expandPart(self, p, offset=(0, 0, 0)):
+		if not self.paths:
+			return self.drawPart(p, offset)
+		previous = self.sourcePath
+		path = self.paths.get(id(p), previous)
+		if path is None:
+			return
+		self.sourcePath = path
+		try:
+			self.drawPart(p, offset)
+		finally:
+			self.sourcePath = previous
+
+	def drawPart(self, p, offset):
 		kind = p.get("type", "box")
 		if kind == "room":
 			if self.layout:
@@ -123,7 +157,7 @@ class BuildTask:
 		for row in plan.get("quality", {}).get("passages", []):
 			planting.append(({"type": "plant_clearance"}, BlockPos(row["from"]), BlockPos(row["to"])))
 		protected = {(x, y + j, z) for x, y, z in map(BlockPos, stops) for j in range(-1, 3)}
-		PlantTrees(self.blocks, planting, protected, self.resolveBlock, vegetationReport)
+		PlantTrees(self.blocks, planting, protected, self.resolveBlock, vegetationReport, self.sourceMap, self.paths)
 
 
 def expandParts(task, parts, tracked):
@@ -148,6 +182,8 @@ def finishPlan(task, plan, vegetationReport, groupReport):
 	if targets:
 		measured = MeasureGroups(task.owners, targets, task.layout)
 		if groupReport is not None:
+			if "district" in plan:
+				MeasureDistrict(task.owners, task.layout, measured)
 			groupReport.update(measured)
 		task.owners.clear()
 	if task.planting:
@@ -157,10 +193,10 @@ def finishPlan(task, plan, vegetationReport, groupReport):
 	return task.blocks
 
 
-def CompilePlan(plan, vegetationReport=None, groupReport=None):
+def CompilePlan(plan, vegetationReport=None, groupReport=None, sourceMap=None, selection=None):
 	"""展开方案并按最终占用位置统计各分区的尺寸。"""
 	targets = plan.get("group_targets", {}) if groupReport is not None else {}
-	task = BuildTask(plan, targets)
+	task = BuildTask(plan, targets, sourceMap, selection)
 	expandParts(task, plan.get("parts", []) + plan.get("blocks", []), set())
 	return finishPlan(task, plan, vegetationReport, groupReport)
 

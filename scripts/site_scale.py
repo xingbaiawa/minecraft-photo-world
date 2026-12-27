@@ -101,21 +101,8 @@ def fitSiteScale(references, scales, diagonal):
 
 def LayoutSite(site, scales):
 	"""拟合总图尺寸并给出场地区域坐标。"""
-	Check(("extent" in site) != ("bounds" in site), "需要场地范围或旧存档边界")
-	previous = "bounds" in site
-	if previous:
-		bounds = site["bounds"]
-		Check(
-			isinstance(bounds, list)
-			and len(bounds) == 2
-			and all(isIntList(p, 3) for p in bounds)
-			and all(a <= b for a, b in zip(*bounds)),
-			"原占地范围无效",
-		)
-		lo, hi = bounds
-		extent = [[lo[0], lo[2]], [hi[0] + 1, hi[2] + 1]]
-	else:
-		extent = site["extent"]
+	Check("extent" in site and "bounds" not in site, "场地范围使用 extent 外边缘坐标")
+	extent = site["extent"]
 	Check(isRect(extent), "场地边界应按坐标递增排列")
 	lo, hi = extent
 	axes = site.get("axes", ["+x", "+z"])
@@ -126,7 +113,7 @@ def LayoutSite(site, scales):
 		and axes[0][1] != axes[1][1],
 		"需要两个不同的带方向水平轴",
 	)
-	origin = site.get("origin", lo if previous else [0, 0])
+	origin = site.get("origin", [0, 0])
 	Check(isIntList(origin, 2), "缺少世界坐标 X 和 Z 的最小值")
 	spans = [b - a for a, b in zip(lo, hi)]
 	report = fitSiteScale(site.get("references", []), scales, hypot(*spans))
@@ -165,9 +152,6 @@ def LayoutSite(site, scales):
 			f"标记点 {key} 超出场地范围",
 		)
 		report["points"][key] = projectXZ(point, cell=True)
-	if previous:
-		w, d = report["size"]
-		report.update(previous_size=spans, area_ratio=round(w * d / (spans[0] * spans[1]), 4))
 	return report
 
 
@@ -188,6 +172,12 @@ def CheckSiteSize(bounds, target, exact=False):
 
 def BuildingTargets(plan, targets):
 	"""从定稿总图提取每栋房屋的范围，和常规分区共用一次落块统计。"""
+	if "district" in plan:
+		spec = plan["district"]
+		Check(isinstance(spec, dict) and set(spec) <= {"focus"} and plan.get("building_layout"),
+			"建筑群分析需要逐栋清单，district 可指定 focus")
+		if "focus" in spec:
+			Check(isinstance(spec["focus"], str) and spec["focus"] in plan["building_layout"], "主景建筑未登记")
 	if "building_layout" not in plan:
 		return targets
 	layout = plan["building_layout"]
@@ -219,6 +209,60 @@ def BuildingTargets(plan, targets):
 		target = result.setdefault(name, size)
 		Check((isIntList(target, 2) or isIntList(target, 3)) and [target[0], target[-1]] == size,
 			f"{name} 分区尺寸与建筑清单不符")
+	return result
+
+
+def MeasureDistrict(owners, layout, groups):
+	"""按最终归属比较旋转到正面的建筑外形，忽略材质与地坪高差。"""
+	profiles = {key: ({}, {}) for key in layout}
+	for (x, y, z), label in owners.items():
+		if label not in profiles:
+			continue
+		row = layout[label]
+		(a, b), (c, d) = row["bounds"]
+		face = row["front"]
+		if face == "east":
+			u, v = z - b, c - x
+		elif face == "south":
+			u, v = c - x, d - z
+		elif face == "west":
+			u, v = d - z, x - a
+		else:
+			u, v = x - a, z - b
+		top, front = profiles[label]
+		top[u, v] = max(top.get((u, v), y), y)
+		if face != "unknown":
+			front[u, y] = min(front.get((u, y), v), v)
+	roofs, walls = {}, {}
+	for label in sorted(profiles):
+		top, front = profiles.pop(label)
+		high = max(top.values())
+		info = groups[label]["profile"] = {"top_y": high}
+		if not front:
+			continue
+		low = min(y for _, y in front)
+		# 用完整投影比较，等高楼顶还需要检查墙面的凹凸和门窗位置。
+		sky = frozenset((u, v, high - y) for (u, v), y in top.items())
+		wall = frozenset((u, y - low, v) for (u, y), v in front.items())
+		info["roof_group"] = roofs.setdefault(sky, label)
+		info["front_group"] = walls.setdefault(wall, label)
+
+
+def DistrictReport(plan, groups):
+	"""汇总主景高差以及同形屋面、同形立面，供逐栋复核。"""
+	rows = {k: groups[k]["profile"] for k in plan["building_layout"]}
+	focus = plan["district"].get("focus")
+	levels = {k: row["top_y"] for k, row in rows.items()}
+	result = {"top_y": levels, "unknown_front": [k for k, row in rows.items() if "front_group" not in row]}
+	if focus:
+		result["focus"] = focus
+		result["above_focus"] = {k: h - levels[focus] for k, h in levels.items() if h > levels[focus]}
+	for field, key in (("roof_group", "same_roof"), ("front_group", "same_front")):
+		byShape = {}
+		for name, row in rows.items():
+			if field in row:
+				byShape.setdefault(row[field], []).append(name)
+		result[key] = [names for names in byShape.values() if len(names) > 1]
 	return result
 
 

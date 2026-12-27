@@ -6,7 +6,9 @@ from struct import pack
 
 from materials import BlockColors
 
-PreviewColors = dict(BlockColors, fern="56803b")
+PreviewColors = dict(
+	BlockColors, fern="56803b", lectern="a47845", flower_pot="99563f", smoker="6b5950",
+)
 
 
 def WritePNG(path, w, h, data):
@@ -111,7 +113,3 @@ def drawIsometric(path, blocks, bounds, colors):
 				for row in range(Y - u + i // 2, q + 1):
 					canvas[row][3 * j : 3 * j + 3] = color
 	WritePNG(path, w, h, b"".join(bytes(1) + r for r in canvas))
-
-
-# 兼容旧方案脚本的导入名。
-COLORS = PreviewColors

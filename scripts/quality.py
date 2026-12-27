@@ -11,10 +11,11 @@ if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from materials import FlowerColors
+from build_helper import BlockBounds
 from plan_io import Check, IsNumberList, ReadJSON, WriteJSON
-from registry import BlockRegistry, Lanterns
+from registry import BlockRegistry, Lanterns, Leaves
 from rooms import RoomAccess
-from site_scale import CheckSiteSize
+from site_scale import CheckSiteSize, DistrictReport
 from support import CheckSupport
 
 moveDirs = ((1, 0), (-1, 0), (0, 1), (0, -1))
@@ -86,6 +87,21 @@ def canStand(blocks, pos, strict=True):
 	)
 
 
+def openDoor(blocks, x, y, z, dx):
+	"""只允许沿门洞法线直穿已打开且上下配对的门。"""
+	name, states = blocks[x, y, z]
+	other, upper = blocks.get((x, y + 1, z), ("air", ()))
+	if name != other or not hasSupport(blocks, (x, y - 1, z)):
+		return False
+	base = dict(states)
+	faces = ("east", "west") if dx else ("north", "south")
+	return (
+		base.get("open_bit") and base.get("upper_block_bit") is False
+		and base.get("minecraft:cardinal_direction") in faces
+		and dict(upper).get("upper_block_bit") is True
+	)
+
+
 def FindUnreachable(blocks, start, goals, strict, avoid=()):
 	"""返回未到达的目标。升降都按高处踏步的方向判断。"""
 	pending = set(goals)
@@ -100,6 +116,16 @@ def FindUnreachable(blocks, start, goals, strict, avoid=()):
 			a, c = x + dx, z + dz
 			# 同高已走过时，相邻上下格分别被脚下支撑和净空排除。
 			if (a, y, c) in seen:
+				continue
+			door = blocks.get((a, y, c))
+			if door and door[0].endswith("_door") and openDoor(blocks, a, y, c, dx):
+				exitPos = (a + dx, y, c + dz)
+				if exitPos in seen or not canStand(blocks, exitPos, strict):
+					continue
+				if avoid and any(InRegion((a, y, c), r) or InRegion(exitPos, r) for r in avoid):
+					continue
+				seen.add(exitPos)
+				queue.append(exitPos)
 				continue
 			for dy in (0, 1, -1):
 				pos = (a, y + dy, c)
@@ -298,7 +324,7 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 	evidence = plan.get("evidence_summary", {})
 	survey = plan.get("survey_summary", {})
 	names = Counter(m for m, states in blocks.values())
-	foliage = sum(n for key, n in names.items() if key.endswith("_leaves"))
+	foliage = sum(n for key, n in names.items() if key in Leaves)
 	unknown = sorted(names.keys() - BlockRegistry.keys())
 	special = {
 		key: BlockRegistry[key]["usage"]
@@ -367,11 +393,13 @@ def AuditPlan(blocks, plan, groups, verified=False):
 			result["warnings"].append("footprint_overlap")
 			result["status"] = "review"
 	result["world_matches_plan"] = True if verified else None
-	bounds = [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
+	bounds = BlockBounds(blocks)
 	result["bounds"] = bounds
 	dimensions = [*groups.values()]
 	if groups:
 		result["group_sizes"] = groups
+	if "district" in plan:
+		result["district"] = DistrictReport(plan, groups)
 	if "site_target" in plan:
 		result["site_size"] = CheckSiteSize(bounds, plan["site_target"], plan.get("exact_size", False))
 		dimensions.append(result["site_size"])

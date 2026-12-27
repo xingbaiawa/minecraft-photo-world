@@ -9,6 +9,7 @@ from pathlib import Path
 if __name__ == "__main__":
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from build_helper import GroupParts
 from plan_io import ReadJSON, WriteJSON
 
 
@@ -43,13 +44,8 @@ def CalibratePlan(plan, anchors):
 	def expandPart(part, offset=(0, 0, 0)):
 		kind = part.get("type", "box")
 		if kind in ("repeat", "group"):
-			delta = part.get("offset", [0, 0, 0])
-			if len(delta) != 3 or any(type(t) is not int for t in delta):
-				raise ValueError("分组偏移量无效")
-			offset = [a + b for a, b in zip(offset, delta)]
-			for i in range(part.get("count", 1)):
-				shift = [a + i * b for a, b in zip(offset, part.get("step", [0, 0, 0]))]
-				for child in part.get("parts") or [part["part"]]:
+			for shift, children in GroupParts(part, offset):
+				for child in children:
 					yield from expandPart(child, shift)
 			return
 		if kind not in (

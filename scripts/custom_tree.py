@@ -5,6 +5,7 @@ from itertools import chain
 from random import Random
 
 from plan_io import Check
+from registry import Leaves
 
 
 def treePos(p):
@@ -106,7 +107,7 @@ def BuildCustomTree(root, part, resolve, seed):
 		budget -= (2 * a + 1) * (2 * b + 1 + drop) * (2 * c + 1)
 		Check(budget >= 0, "树冠过大，请拆分")
 		leaf, props = resolve(crown.get("leaves", part.get("leaves", "oak_leaves")))
-		Check(leaf.endswith("_leaves"), "树冠应使用树叶方块")
+		Check(leaf in Leaves, "树冠应使用树叶方块")
 		value = leaf, tuple(sorted(dict(props, persistent_bit=True, update_bit=False).items()))
 		for p in leafCluster(center, radii, drop, seed):
 			if p not in skeleton:

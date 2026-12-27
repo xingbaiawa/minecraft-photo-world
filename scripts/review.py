@@ -11,6 +11,7 @@ if __name__ == "__main__":
 from build import CheckWalkPath
 from build_task import CompilePlan, NewGroupCompiler
 from camera import NewRayTracer, RenderCamera
+from build_helper import BlockBounds
 from plan_io import Check, IsNumberList, ReadJSON, WriteJSON
 from pose import Calibrated, CameraRay, PixelPos
 from preview import WritePNG
@@ -288,7 +289,7 @@ def comparePlans(plan, views, search=None, *, trainingOnly=False):
 					blocks = CompilePlan(candidate, groupReport=groups)
 				Check(all(row["passed"] for row in groups.values()), "分区尺寸不符")
 				if "site_target" in candidate:
-					bounds = [tuple(fn(p[i] for p in blocks) for i in range(3)) for fn in (min, max)]
+					bounds = BlockBounds(blocks)
 					Check(CheckSiteSize(bounds, candidate["site_target"], candidate.get("exact_size", False))["passed"], "场地尺寸不符")
 				Check(protectedBlocks(blocks, boxes) == frozen, "保护区域内的方块发生变化")
 				result = scoreViews(blocks, views, False)
