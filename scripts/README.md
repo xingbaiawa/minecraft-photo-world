@@ -5,7 +5,7 @@
 | 方案与世界 | `build.py`, `bedrock.py`, `archive.py`, `inspect_world.py` |
 | 材质与方块 | `registry.py`, `materials.py`, `color.py`, `texture.py` |
 | 尺度与相机 | `survey.py`, `measure.py`, `calibrate.py`, `pose.py`, `camera.py` |
-| 复核 | `quality.py`, `photo_review.py`, `compare.py`, `regress.py` |
+| 复核 | `quality.py`, `traversability.py`, `photo_review.py`, `compare.py`, `regress.py` |
 | 工作台 | `studio.py`, `studio_task.py`, `studio_server.py`, `studio.html` |
 
 ## 工作台

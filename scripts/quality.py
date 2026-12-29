@@ -13,16 +13,12 @@ if __name__ == "__main__":
 from materials import FlowerColors
 from build_helper import BlockBounds
 from plan_io import Check, IsNumberList, ReadJSON, WriteJSON
-from registry import BlockRegistry, Lanterns, Leaves
+from registry import BlockRegistry, Leaves
 from rooms import RoomAccess
 from site_scale import CheckSiteSize, DistrictReport
 from support import CheckSupport
+from traversability import CanStand, FindUnreachable, HasSupport, InRegion, IsClear
 
-moveDirs = ((1, 0), (-1, 0), (0, 1), (0, -1))
-invalidFloors = set(FlowerColors) | Lanterns | {
-	"water", "flowing_water", "lava", "flowing_lava", "ladder", "trapdoor", "torch",
-	"fence_gate", "standing_sign", "wall_sign", "lever", "scaffolding",
-}
 lightLevels = {name: info["light"] for name, info in BlockRegistry.items() if "light" in info}
 
 
@@ -48,107 +44,15 @@ def checkPos(p):
 
 def CheckRegion(spec):
 	"""校验并规范化闭区间检查范围。"""
+	Check(isinstance(spec, dict) and "from" in spec and "to" in spec, "检查范围需要 from 和 to")
 	a, b = map(checkPos, (spec["from"], spec["to"]))
 	Check(all(x <= y for x, y in zip(a, b)), "区域角点应按各轴从小到大排列")
 	return a, b
 
 
-def InRegion(pos, box):
-	"""判断坐标是否落在指定闭区间内。"""
-	return all(a <= x <= b for a, x, b in zip(box[0], pos, box[1]))
-
-
-def isSolid(blocks, pos):
-	return pos in blocks and blocks[pos][0] not in FlowerColors
-
-
-def hasSupport(blocks, pos):
-	name = blocks.get(pos, ("air",))[0]
-	return (
-		name not in invalidFloors
-		and name not in ("air", "structure_void")
-		and not (
-			name.endswith((
-				"_fence", "_wall", "_pane", "_door", "_trapdoor", "_carpet", "_fence_gate",
-				"_bars", "_chain", "_torch", "_sign", "_button", "_rod",
-			))
-			or name.startswith("light_block")
-		)
-	)
-
-
 def canStand(blocks, pos, strict=True):
-	x, y, z = pos
-	return (
-		y <= 318
-		and not isSolid(blocks, pos)
-		and not isSolid(blocks, (x, y + 1, z))
-		and (hasSupport if strict else isSolid)(blocks, (x, y - 1, z))
-	)
-
-
-def openDoor(blocks, x, y, z, dx):
-	"""只允许沿门洞法线直穿已打开且上下配对的门。"""
-	name, states = blocks[x, y, z]
-	other, upper = blocks.get((x, y + 1, z), ("air", ()))
-	if name != other or not hasSupport(blocks, (x, y - 1, z)):
-		return False
-	base = dict(states)
-	faces = ("east", "west") if dx else ("north", "south")
-	return (
-		base.get("open_bit") and base.get("upper_block_bit") is False
-		and base.get("minecraft:cardinal_direction") in faces
-		and dict(upper).get("upper_block_bit") is True
-	)
-
-
-def FindUnreachable(blocks, start, goals, strict, avoid=()):
-	"""返回未到达的目标。升降都按高处踏步的方向判断。"""
-	pending = set(goals)
-	if not canStand(blocks, start, strict) or any(InRegion(start, r) for r in avoid):
-		return pending
-	queue = deque([start])
-	seen = {start}
-	while pending and queue:
-		x, y, z = queue.popleft()
-		pending.discard((x, y, z))
-		for direction, (dx, dz) in enumerate(moveDirs):
-			a, c = x + dx, z + dz
-			# 同高已走过时，相邻上下格分别被脚下支撑和净空排除。
-			if (a, y, c) in seen:
-				continue
-			door = blocks.get((a, y, c))
-			if door and door[0].endswith("_door") and openDoor(blocks, a, y, c, dx):
-				exitPos = (a + dx, y, c + dz)
-				if exitPos in seen or not canStand(blocks, exitPos, strict):
-					continue
-				if avoid and any(InRegion((a, y, c), r) or InRegion(exitPos, r) for r in avoid):
-					continue
-				seen.add(exitPos)
-				queue.append(exitPos)
-				continue
-			for dy in (0, 1, -1):
-				pos = (a, y + dy, c)
-				if pos in seen or not canStand(blocks, pos, strict) or (avoid and any(InRegion(pos, r) for r in avoid)):
-					continue
-				if dy:
-					if isSolid(blocks, (x, y + 2, z) if dy > 0 else (a, y + 1, c)):
-						continue
-					if strict:
-						upper = (a, y, c) if dy > 0 else (x, y - 1, z)
-						name, states = blocks[upper]
-						if not name.endswith("_stairs"):
-							continue
-						state = dict(states)
-						if state.get("upside_down_bit") or state.get("weirdo_direction") != (
-							direction if dy > 0 else direction ^ 1
-						):
-							continue
-				seen.add(pos)
-				queue.append(pos)
-				if not dy:
-					break
-	return pending
+	"""兼容已有方案的站位检查。"""
+	return CanStand(blocks, pos)
 
 
 def ResolveSpawn(blocks, plan):
@@ -156,12 +60,8 @@ def ResolveSpawn(blocks, plan):
 	if "spawn" in plan:
 		start = checkPos(plan["spawn"])
 	else:
-		start = next(((x, y + 1, z) for x, y, z in blocks if canStand(blocks, (x, y + 1, z))), None)
-		if start is None:
-			start = next(
-				((x, y + 1, z) for x, y, z in blocks if canStand(blocks, (x, y + 1, z), False)), None
-			)
-	Check(start and canStand(blocks, start, False), f"出生点 {start} 无法安全站立")
+		start = next(((x, y + 1, z) for x, y, z in blocks if CanStand(blocks, (x, y + 1, z))), None)
+	Check(start and CanStand(blocks, start), f"出生点 {start} 无法安全站立")
 	return start
 
 
@@ -212,9 +112,45 @@ def landmarkSight(blocks, pos, eye):
 	return {"eye": eye, "hit": hit[2] if hit else None, "block": hit[0] if hit else "air"}
 
 
-def checkRooms(blocks, spec, start, unreachable):
+def checkRoutes(blocks, spec, start, goals):
+	"""相同起点、移动方式和范围共用一次搜索。"""
+	default = start, "normal", (), None
+	targets = {default: goals.union(checkPos(row["entry"]) for row in spec.get("rooms", []))}
+	routes = []
+	for row in spec.get("routes", []):
+		Check(isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"].strip(), "路线缺少编号")
+		source = checkPos(row.get("start", start))
+		mode = row.get("movement", "normal")
+		Check(mode in ("normal", "walk"), f"路线 {row['id']} 的 movement 应为 normal 或 walk")
+		Check(
+			isinstance(row.get("goals"), (list, tuple)) and row["goals"],
+			f"路线 {row['id']} 缺少目标点",
+		)
+		stops = set(map(checkPos, row["goals"]))
+		regions = row.get("avoid", [])
+		Check(isinstance(regions, (list, tuple)), f"路线 {row['id']} 的 avoid 应为区域列表")
+		avoid = tuple(map(CheckRegion, regions))
+		within = CheckRegion(row["within"]) if "within" in row else None
+		key = source, mode, avoid, within
+		targets.setdefault(key, set()).update(stops)
+		routes.append((row["id"], key, stops))
+
+	unreachable = {}
+	for key, points in targets.items():
+		source, mode, avoid, within = key
+		unreachable[key] = FindUnreachable(blocks, source, points, avoid=avoid, movement=mode, within=within)
 	results = []
-	rooms = [RoomAccess(blocks, row, checkPos, canStand) for row in spec.get("rooms", [])]
+	for label, key, stops in routes:
+		missed = sorted(unreachable[key] & stops)
+		results.append({
+			"kind": "route", "id": label, "movement": key[1], "passed": not missed, "missed": missed,
+		})
+	return unreachable[default], results
+
+
+def checkRooms(blocks, spec, unreachable, routes):
+	results = []
+	rooms = [RoomAccess(blocks, row, checkPos, CanStand) for row in spec.get("rooms", [])]
 	if rooms:
 		for room in rooms:
 			room["connected"] = room["entry"] not in unreachable
@@ -229,23 +165,14 @@ def checkRooms(blocks, spec, start, unreachable):
 		for x, z in product(range(lo[0], hi[0] + 1), range(lo[2], hi[2] + 1)):
 			for y in range(lo[1] - 1, hi[1] + 1):
 				p = (x, y, z)
-				if not hasSupport(blocks, p) if y < lo[1] else isSolid(blocks, p):
+				if not (HasSupport(blocks, p) if y < lo[1] else IsClear(blocks, p)):
 					count += 1
 					if len(faults) < 8:
 						faults.append({"pos": p, "block": blocks.get(p, ("air",))[0]})
 		results.append(
 			{"kind": "passage", "id": row["id"], "passed": not count, "issues": count, "examples": faults}
 		)
-	for row in spec.get("routes", []):
-		source = checkPos(row.get("start", start))
-		goals = list(map(checkPos, row["goals"]))
-		Check(goals, "路线缺少目标点")
-		avoid = [CheckRegion(r) for r in row.get("avoid", [])]
-		if source == start and not avoid:
-			missed = unreachable.intersection(goals)
-		else:
-			missed = FindUnreachable(blocks, source, goals, True, avoid)
-		results.append({"kind": "route", "id": row["id"], "passed": not missed, "missed": sorted(missed)})
+	results.extend(routes)
 	for row in spec.get("lights", []):
 		limit = row.get("minimum", 1)
 		Check(type(limit) is int and 1 <= limit <= 15, "照明阈值应在 1 到 15 之间")
@@ -310,17 +237,12 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 		"存在未知或无效的质量检查参数",
 	)
 	goals = set(map(checkPos, plan.get("checkpoints", [])))
-	# 同一出生点的无禁区路线和各房间入口共享一次搜索。
-	targets = goals.union(checkPos(row["entry"]) for row in spec.get("rooms", []))
-	for row in spec.get("routes", []):
-		if not row.get("avoid") and checkPos(row.get("start", start)) == start:
-			targets.update(map(checkPos, row["goals"]))
-	unreachable = FindUnreachable(blocks, start, targets, True)
+	unreachable, routes = checkRoutes(blocks, spec, start, goals)
 	missed = goals & unreachable
-	checks = checkRooms(blocks, spec, start, unreachable)
+	checks = checkRooms(blocks, spec, unreachable, routes)
 	health = CheckSupport(blocks) if structure is None else structure
 	issues = [r["id"] for r in checks if not r["passed"]]
-	good = canStand(blocks, start)
+	good = CanStand(blocks, start)
 	evidence = plan.get("evidence_summary", {})
 	survey = plan.get("survey_summary", {})
 	names = Counter(m for m, states in blocks.values())
@@ -333,7 +255,7 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 	warnings = []
 	for flag, value in (
 		("unsafe_spawn", not good),
-		("no_jump", missed),
+		("traversability", missed),
 		("failed_checks", issues),
 		("attachments", health["missing_supports"]),
 		("detached", health["detached_blocks"]),
@@ -353,9 +275,10 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 		"warnings": warnings,
 		"untested": untested,
 		"spawn": start,
+		"strict": spec.get("strict", False),
 		"strict_spawn": good,
 		"structure": health,
-		"no_jump": {"tested": len(goals), "reached": len(goals) - len(missed), "missed": sorted(missed)},
+		"traversability": {"tested": len(goals), "reached": len(goals) - len(missed), "missed": sorted(missed)},
 		"checks": checks,
 		"failed": issues,
 		"evidence": evidence,
@@ -372,12 +295,14 @@ def CheckQuality(blocks, plan, start=None, structure=None):
 def ValidateQuality(plan, report):
 	"""按方案的严格级别验证检查结果。"""
 	if plan.get("quality", {}).get("strict"):
+		missing = report["structure"]["missing_supports"]
 		Check(
 			report["strict_spawn"]
-			and not report["no_jump"]["missed"]
+			and not report["traversability"]["missed"]
 			and not report["failed"]
-			and not report["structure"]["missing_supports"],
-			f"验收未通过，免跳未达点 {report['no_jump']['missed'][:10]}，失败项 {report['failed']}。详情见 quality.py 的报告",
+			and not missing,
+			f"验收未通过，未达检查点 {report['traversability']['missed'][:10]}，"
+			f"失败项 {report['failed']}，缺少支撑 {missing} 处。详情见 quality.py 的报告",
 		)
 
 
@@ -427,7 +352,7 @@ def main():
 		del decoded
 	result = AuditPlan(blocks, plan, groups, bool(args.world))
 	WriteJSON(args.report, result)
-	print(result["status"], result["no_jump"], result["failed"])
+	print(result["status"], result["traversability"], result["failed"])
 	Check("dimensions" not in result["warnings"], "场地或分区尺寸不符")
 	ValidateQuality(plan, result)
 

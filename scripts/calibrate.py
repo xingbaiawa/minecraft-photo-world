@@ -105,6 +105,8 @@ def CalibratePlan(plan, anchors):
 		if "start" in row:
 			row["start"] = mapPos(row["start"])
 		row["goals"] = list(map(mapPos, row["goals"]))
+		if "within" in row:
+			mapRegion(row["within"])
 		for box in row.get("avoid", []):
 			mapRegion(box)
 	for key in ("lights", "landmarks"):

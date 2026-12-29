@@ -501,6 +501,12 @@ def bindCheckpoints(plan, resolveMarker):
 		if "start" in row:
 			row["start"] = resolveMarker(row["start"])
 		row["goals"] = list(map(resolveMarker, row["goals"]))
+		boxes = list(row.get("avoid", []))
+		if "within" in row:
+			boxes.append(row["within"])
+		for box in boxes:
+			for key in ("from", "to"):
+				box[key] = resolveMarker(box[key])
 	for row in plan.get("quality", {}).get("rooms", []):
 		row["entry"] = resolveMarker(row["entry"])
 		for front in row.get("fronts", []):

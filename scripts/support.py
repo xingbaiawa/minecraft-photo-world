@@ -10,6 +10,7 @@ if __name__ == "__main__":
 from materials import FlowerColors
 from plan_io import ReadJSON, WriteJSON
 from registry import BlockRegistry, Lanterns
+from traversability import HasLadderBack, LadderBack
 from vegetation import SoilBlocks
 
 
@@ -102,9 +103,12 @@ def CheckSupport(blocks, limit=20):
 		if name in Lanterns:
 			offset = (0, 1 if dict(states).get("hanging") else -1, 0)
 		elif name == "ladder":
-			offset = {2: (0, 0, 1), 3: (0, 0, -1), 4: (1, 0, 0), 5: (-1, 0, 0)}.get(
-				dict(states).get("facing_direction")
-			)
+			back = LadderBack((x, y, z), states)
+			if not back or not HasLadderBack(blocks, back):
+				failures += 1
+				if len(missing) < limit:
+					missing.append({"pos": [x, y, z], "block": name, "expected": back, "reason": "ladder_back"})
+			continue
 		elif (
 			name in FlowerColors
 			or name in ("gravel", "sand", "red_sand")

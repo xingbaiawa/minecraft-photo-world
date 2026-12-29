@@ -5,6 +5,7 @@ from collections import deque
 from build_helper import AddPos, BlockPos
 from plan_io import Check
 from registry import BlockRegistry
+from traversability import CanStand
 
 steps = ((1, 0), (-1, 0), (0, 1), (0, -1))
 faces = ("east", "west", "south", "north")
@@ -142,8 +143,6 @@ def placeFixture(task, key, pos, direction):
 
 def FurnishRoom(task, part, offset):
 	"""在可达的房间边缘布置基础设施。"""
-	from quality import canStand
-
 	def position(p):
 		return AddPos(BlockPos(p), offset)
 
@@ -153,7 +152,7 @@ def FurnishRoom(task, part, offset):
 	Check(isinstance(items, list) and items, "room.furniture 需要非空设施列表")
 	arrangement = part.get("arrangement", "spread")
 	Check(arrangement in ("spread", "run"), "室内布置方式无效")
-	cells = roomFloor(task.blocks, lo, hi, canStand)
+	cells = roomFloor(task.blocks, lo, hi, CanStand)
 	area = reachableArea(cells, entry)
 	reserved = {entry, *map(position, part.get("keep", []))}
 	Check(reserved <= area, "入口或预留点在房间内不可达")

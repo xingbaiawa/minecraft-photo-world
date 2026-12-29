@@ -11,7 +11,7 @@
 - type 为 repeat 或 group 时用 parts（或单个 part）、count 和 step，每次平移一个 step，允许嵌套。group 和 repeat 支持整数 offset，例如 {"type":"group","offset":[0,2,0],"parts":[{"pos":[6,64,9],"block":"stone"}]} 在 [6,66,9] 放置方块。各层偏移和每次重复的 step 累加。分区调整时同步修改独立的出生点和检查点，跨区楼梯与连廊单独核对。例如 {"type":"repeat","count":5,"step":[3,0,0],"part":{"from":[1,66,0],"to":[2,68,0],"block":"glass"}}。
 - cylinder、tower、cone、dome 用底部 center、radius、height，可选 hollow。gable_roof 和 hip_roof 用 from、to 给定屋檐到最高点的包围盒，默认薄壳，可设 solid。双坡屋顶 ridge_axis 为 x 或 z，山墙另补。
 - [建筑与环境图元](features.md)支持 pattern 朝向图案、facade 立面、ridge_roof 屋顶、terrain 高程地形和 road 折线路面。地形在先，挖填和结构在后。
-- 楼梯使用 staircase，特殊形状可用 repeat。按[室内与验收](quality.md)设置 quality。常规检查允许跳一级，免跳检查验证正放楼梯方向、平台和净空。可指定通道、禁入区、照明和关键方块状态。
+- 楼梯使用 staircase，特殊形状可用 repeat。按[室内与验收](quality.md)设置 quality。通行检查默认允许跳上一格、跨越一格缺口和攀爬竖梯。routes 可用 within 限制范围、avoid 排除绕路，用 movement 选择 normal 或 walk。strict 控制验收级别。
 - 正投影与等轴测 PNG 保留纯色示意，玻璃按实色显示。front 从 -Z 看，left 从 -X 看，top 朝下，图上方是 -Z。报告记录几何、材料统计和检查点。脚本只写普通方块和状态，无方块实体、物品、命令、红石功能或生物。检查器仅适用于本工具刚导出的原名文件。
 - previews 是可选的[相机配置](calibration.md)数组。例 [{"eye":[17.5,76,-26],"yaw":-33,"down":7,"hfov":82,"size":[384,216],"far":58}]。使用模型坐标，不带 alignment。构建时依次输出 .view-01.png 等透视预览。textured 默认为 true。
 

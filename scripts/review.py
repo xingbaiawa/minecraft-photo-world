@@ -15,7 +15,7 @@ from build_helper import BlockBounds
 from plan_io import Check, IsNumberList, ReadJSON, WriteJSON
 from pose import Calibrated, CameraRay, PixelPos
 from preview import WritePNG
-from quality import CheckQuality, CheckRegion, InRegion
+from quality import CheckQuality, CheckRegion, InRegion, ResolveSpawn
 from registry import BlockStates
 from site_scale import CheckSiteSize
 from support import CheckSupport
@@ -296,7 +296,7 @@ def comparePlans(plan, views, search=None, *, trainingOnly=False):
 				trial["misses"] = missCount(result)
 				if not isImproved(reference, result) or missCount(result) > lowest:
 					continue
-				if CheckWalkPath(blocks, candidate) != start:
+				if ResolveSpawn(blocks, candidate) != start:
 					trial["rejected"] = "spawn_changed"
 					continue
 				support = CheckSupport(blocks)
@@ -305,7 +305,7 @@ def comparePlans(plan, views, search=None, *, trainingOnly=False):
 					continue
 				current = CheckQuality(blocks, candidate, start, support)
 				Check(
-					not (set(current["no_jump"]["missed"]) - set(prev["no_jump"]["missed"]))
+					not (set(current["traversability"]["missed"]) - set(prev["traversability"]["missed"]))
 					and not (set(current["failed"]) - set(prev["failed"]))
 					and (current["strict_spawn"] or not prev["strict_spawn"]),
 					"修改后出现新的验收问题",

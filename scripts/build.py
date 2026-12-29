@@ -24,8 +24,8 @@ from site_scale import CheckSiteSize, DistrictReport
 def CheckWalkPath(blocks, plan):
 	"""验证入口到全部检查点均可通行。"""
 	start = ResolveSpawn(blocks, plan)
-	missed = FindUnreachable(blocks, start, map(BlockPos, plan.get("checkpoints", [])), False)
-	Check(not missed, f"无法到达房间检查点 {missed}")
+	missed = FindUnreachable(blocks, start, map(BlockPos, plan.get("checkpoints", [])))
+	Check(not missed, f"无法到达检查点 {missed}")
 	return start
 
 
@@ -53,11 +53,8 @@ def BuildWorld(source, folder, force=False, checkSize=False, workers=0):
 		return
 	spawn = ResolveSpawn(blocks, plan)
 	quality = CheckQuality(blocks, plan, spawn)
-	# 免跳可达的目标自然也允许跳跃，只补查剩余目标。
-	missed = quality["no_jump"]["missed"]
-	if missed:
-		missed = FindUnreachable(blocks, spawn, missed, False)
-		Check(not missed, f"无法到达房间检查点 {missed}")
+	missed = quality["traversability"]["missed"]
+	Check(not missed, f"无法到达检查点 {missed[:10]}")
 	ValidateQuality(plan, quality)
 	name = re.sub(r'[\x00-\x1f<>:"/\\|?*@~]', "_", plan["name"]).strip(" .")[:54]
 	Check(name, "世界名称为空")
@@ -117,8 +114,8 @@ def BuildWorld(source, folder, force=False, checkSize=False, workers=0):
 		len(blocks),
 		"个方块校验通过，验收状态",
 		quality["status"],
-		"免跳未达点",
-		len(quality["no_jump"]["missed"]),
+		"未达检查点",
+		len(quality["traversability"]["missed"]),
 	)
 	return out
 

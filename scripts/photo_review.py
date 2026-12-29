@@ -305,7 +305,8 @@ def ReviewPhotos(plan, data, folder, output, width=640, workers=0, world=None, a
 		Check("dimensions" not in result["warnings"], "场地或分区尺寸不符")
 		ValidateQuality(plan, result)
 		bounds = result["bounds"]
-		report["quality"] = {k: result[k] for k in ("status", "warnings", "no_jump", "bounds", "blocks")}
+		keys = ("status", "strict", "warnings", "traversability", "failed", "bounds", "blocks")
+		report["quality"] = {k: result[k] for k in keys}
 	model = renderSeries(plan, blocks, views, output, "model", width, workers, previous, bounds)
 	del blocks
 	accepted = report["status"] == "accepted"
